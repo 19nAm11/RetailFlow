@@ -1,0 +1,21 @@
+# RetailFlow documentation
+
+| Area | Documents |
+| --- | --- |
+| Product | [Requirements](requirements.md), [user stories](user-stories.md), [business rules](business-rules.md) |
+| Reliability and security | [Non-functional requirements](non-functional-requirements.md), [threat model](threat-model.md), [OIDC authentication](oidc-authentication.md), [authorization matrix](authorization.md) |
+| System design | [Architecture](architecture.md), [database schema](database.md), [sales analytics data model](sales-analytics.md), [catalog cache evaluation](catalog-cache-evaluation.md), [EF Core persistence](ef-core.md), [REST API contract](api-contract.md), [integration events](events.md) |
+| Engineering reviews | [Inventory module completion review](inventory-module-completion.md), [Order and Inventory reliability review](order-reliability-review.md) |
+| Staff UI | [Local sign-in](local-sign-in.md), [frontend guide](../frontend/README.md), [integration review](frontend-integration-review.md), [accessibility](../frontend/ACCESSIBILITY.md) |
+| Verification | [API integration matrix](api-integration-matrix.md), [Checkpoint F acceptance](checkpoint-f-acceptance-report.md), [catalog cache benchmark](catalog-cache-benchmark.md) |
+| Messaging operations | [Reliability review and failure matrix](messaging-reliability.md), [observability and demo thresholds](messaging-observability.md), [administrative event recovery](event-recovery.md), [analytics rebuild](analytics-rebuild.md) |
+| Delivery | [Implementation backlog](implementation-backlog.md), [local configuration](local-configuration.md), [local PostgreSQL](local-postgresql.md), [local RabbitMQ](local-rabbitmq.md), [optional local Redis](local-redis.md), [health probes and OpenAPI](local-health.md), [contribution workflow](../CONTRIBUTING.md) |
+
+## Architecture decisions
+
+1. [Modular monolith with a separate Worker](adr/0001-modular-monolith.md)
+2. [PostgreSQL as the inventory source of truth](adr/0002-postgresql-inventory-source-of-truth.md)
+3. [Database-level concurrency control](adr/0003-database-level-concurrency-control.md)
+4. [Transactional outbox](adr/0004-transactional-outbox.md)
+5. [RabbitMQ for asynchronous event delivery](adr/0005-rabbitmq-event-delivery.md)
+6. [React, TypeScript, and Vite for the staff UI](adr/0006-react-frontend.md)
