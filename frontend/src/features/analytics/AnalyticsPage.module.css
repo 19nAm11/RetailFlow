@@ -1,0 +1,177 @@
+.page,
+.panel,
+.chartGrid {
+  display: grid;
+  gap: var(--space-5);
+}
+.page,
+.panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.header {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.chartGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+
+.filters,
+.panelHeader,
+.legend,
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.filters {
+  align-items: end;
+}
+
+.panelHeader {
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-5) 0;
+}
+
+.panelHeader h2 {
+  font-size: var(--text-lg);
+}
+
+.details,
+.freshness {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.freshness {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.panelBody {
+  min-inline-size: 0;
+  padding: 0 var(--space-5) var(--space-4);
+}
+
+.metrics {
+  margin: 0 0 var(--space-4);
+  gap: var(--space-6);
+}
+
+.metrics dt {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.metrics dd {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.metrics > div {
+  min-inline-size: 0;
+}
+
+.chart {
+  margin: 0;
+}
+
+.plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  height: 11rem;
+}
+
+.axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: end;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-align: right;
+}
+
+.chartPlot {
+  overflow: hidden;
+  min-width: 0;
+}
+
+.bars {
+  display: grid;
+  align-items: end;
+  height: 100%;
+  padding-inline: 2px;
+  border-block: 1px solid var(--border);
+  background: linear-gradient(var(--border), var(--border)) center / 100% 1px
+    no-repeat;
+}
+
+.bar {
+  display: flex;
+  flex-direction: column-reverse;
+  height: 100%;
+}
+
+.bar span {
+  display: block;
+  flex-shrink: 0;
+}
+
+.dates {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  margin: var(--space-1) 0 var(--space-3);
+}
+
+.sales,
+.reserved {
+  background: var(--accent);
+}
+.confirmed {
+  background: var(--success);
+}
+.cancelled {
+  background: var(--danger);
+}
+.expired {
+  background: #667089;
+}
+.legend {
+  align-items: center;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.legend i {
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 2px;
+}
+.chartData {
+  margin-top: var(--space-4);
+}
+.chartData summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: var(--text-sm);
+  padding-block: var(--space-2);
+}
+
+@media (max-width: 62rem) {
+  .chartGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

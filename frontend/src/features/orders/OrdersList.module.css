@@ -1,0 +1,78 @@
+.filters,
+.pagination,
+.headingActions,
+.summaryHeading,
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.summaryHeading {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dialogActions {
+  justify-content: flex-end;
+}
+
+.pagination {
+  align-items: center;
+}
+
+.header,
+.state,
+.details,
+.detailPage,
+.timeline {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.timeline {
+  padding-inline-start: var(--space-5);
+}
+
+.timeline span {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.state,
+.pagination,
+.details {
+  padding: var(--space-4) var(--space-5);
+}
+
+.hint,
+.summary dt {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-4);
+}
+
+.summary dd {
+  margin-block-start: var(--space-1);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.timestamp {
+  white-space: nowrap;
+}
+
+@media (max-width: 32rem) {
+  .filters {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

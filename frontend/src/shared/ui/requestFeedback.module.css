@@ -1,0 +1,42 @@
+.toasts {
+  position: fixed;
+  z-index: 6;
+  inset: auto var(--space-4) var(--space-4) auto;
+  display: grid;
+  gap: var(--space-2);
+  width: min(24rem, calc(100vw - 2rem));
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.toast > :first-child {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.connection {
+  padding: var(--space-2) var(--space-4);
+  background: var(--warning-soft);
+}
+
+.readError {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.reference {
+  display: block;
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}

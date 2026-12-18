@@ -1,0 +1,45 @@
+.header {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.header > :nth-child(2):not(form) {
+  max-width: 20rem;
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1.5fr) repeat(2, minmax(8rem, 1fr)) auto;
+  gap: var(--space-3);
+  align-items: end;
+}
+
+.footer {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.skeleton {
+  display: block;
+  width: 75%;
+  min-width: 2.5rem;
+  height: 0.85rem;
+  border-radius: var(--radius-sm);
+  background: var(--border);
+}
+
+@media (max-width: 68rem) {
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 32rem) {
+  .filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,0 +1,67 @@
+.filters,
+.pageControls,
+.productButtons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.filters > * {
+  min-inline-size: 0;
+}
+
+.product {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.product p,
+.hint {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.header,
+.state {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.state,
+.pageControls {
+  padding: var(--space-4) var(--space-5);
+}
+
+.pageControls {
+  align-items: center;
+}
+
+.reason {
+  min-width: 10rem;
+  max-width: 28rem;
+  overflow-wrap: anywhere;
+}
+
+.actor {
+  min-width: 9rem;
+  max-width: 18rem;
+  overflow-wrap: anywhere;
+}
+
+.actor span {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.timestamp {
+  white-space: nowrap;
+}
+
+@media (max-width: 32rem) {
+  .filters {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

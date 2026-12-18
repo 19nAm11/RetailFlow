@@ -1,0 +1,45 @@
+.header {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.headingActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.headingActions:empty {
+  display: none;
+}
+
+.definition {
+  max-width: 74ch;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.search > :first-child {
+  width: min(100%, 20rem);
+}
+
+.available {
+  font-weight: 700;
+  background: var(--subtle);
+}
+
+.status {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}

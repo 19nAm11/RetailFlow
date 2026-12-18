@@ -1,0 +1,30 @@
+.form,
+.fields {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.fields {
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.actions,
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.actions {
+  justify-content: flex-end;
+  margin-top: var(--space-4);
+}
+
+.hint {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  margin-top: var(--space-1);
+}

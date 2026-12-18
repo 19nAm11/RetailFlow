@@ -1,0 +1,101 @@
+.directoryHeader,
+.filters,
+.actions,
+.detailsActions,
+.pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.directoryHeader,
+.pagination {
+  justify-content: space-between;
+}
+.filters {
+  flex: 1;
+  justify-content: flex-end;
+}
+.filters > :first-child {
+  width: min(100%, 16rem);
+}
+.state {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  color: var(--muted);
+}
+.pagination,
+.detailFooter {
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.detailsLink,
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap-size);
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+  font-weight: 650;
+}
+.backLink {
+  margin-bottom: var(--space-3);
+  font-size: var(--text-sm);
+}
+.editor,
+.fields {
+  display: grid;
+  gap: var(--space-3);
+}
+.fields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.actions {
+  justify-content: flex-end;
+  margin-top: var(--space-3);
+}
+.definitionList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0 var(--space-5) var(--space-5);
+}
+.definitionList div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.definitionList dt {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  margin-bottom: var(--space-1);
+}
+.definitionList dd {
+  margin: 0;
+  font-weight: 600;
+  font-size: var(--text-sm);
+}
+@media (max-width: 48rem) {
+  .filters {
+    justify-content: flex-start;
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 28rem) {
+  .filters > :first-child {
+    width: 100%;
+  }
+}
+.fieldHint {
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}

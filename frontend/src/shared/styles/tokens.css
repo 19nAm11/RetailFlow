@@ -1,0 +1,44 @@
+:root {
+  --font-sans: Inter, 'Segoe UI', system-ui, sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.5rem;
+  --text-display: clamp(1.75rem, 3vw, 2.125rem);
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+
+  --canvas: #f7f8fc;
+  --surface: #fff;
+  --subtle: #f8f9fc;
+  --text: #1b2033;
+  --muted: #57617a;
+  --border: #e6e8f0;
+  --control-border: #7c859e;
+  --accent: #5636d8;
+  --accent-hover: #4929c5;
+  --accent-soft: #efebff;
+  --focus: #6545e6;
+  --success: #067052;
+  --success-soft: #e8f7ef;
+  --warning: #8a4a05;
+  --warning-soft: #fff4e1;
+  --danger: #a52746;
+  --danger-soft: #fcecf0;
+  --info: #244db8;
+  --info-soft: #eaf0ff;
+  --radius-sm: 0.45rem;
+  --radius-md: 0.65rem;
+  --radius-lg: 0.9rem;
+  --shadow-card: 0 1px 2px #16254808;
+  --shadow-float: 0 18px 60px #1b20332b;
+  --tap-size: 2.75rem;
+}

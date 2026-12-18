@@ -1,0 +1,60 @@
+.page {
+  min-height: 100dvh;
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  padding: var(--space-6);
+  background:
+    radial-gradient(ellipse at 20% 10%, var(--accent-soft), transparent 52%),
+    var(--canvas);
+}
+.card {
+  width: min(100%, 27rem);
+  padding: clamp(1.25rem, 6vw, 2rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-weight: 760;
+  letter-spacing: -0.025em;
+  margin-bottom: var(--space-8);
+}
+.brand span {
+  display: grid;
+  place-items: center;
+  width: 2.4rem;
+  aspect-ratio: 1;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--surface);
+}
+.card h1 {
+  font-size: var(--text-xl);
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+}
+.card p {
+  margin-top: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.actions {
+  margin-top: var(--space-6);
+  display: grid;
+  gap: var(--space-3);
+}
+.buttons {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.link {
+  color: var(--accent);
+  font-weight: 650;
+  text-underline-offset: 0.18em;
+}

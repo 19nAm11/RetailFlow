@@ -1,0 +1,85 @@
+{
+  "realm": "retailflow-dev",
+  "displayName": "RetailFlow Local",
+  "enabled": true,
+  "sslRequired": "all",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": false,
+  "resetPasswordAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "clients": [
+    {
+      "clientId": "retailflow-web-local",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["https://localhost:5173/auth/callback"],
+      "webOrigins": ["https://localhost:5173"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://localhost:5173/signed-out"
+      },
+      "defaultClientScopes": ["basic", "profile", "web-origins"],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "RetailFlow API audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "retailflow-api-local",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "3d7d4533-9ea2-431f-8bd0-8339babd8101",
+      "username": "demo-admin",
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "Admin",
+      "email": "admin@retailflow.invalid"
+    },
+    {
+      "id": "3d7d4533-9ea2-431f-8bd0-8339babd8102",
+      "username": "demo-manager",
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "Manager",
+      "email": "manager@retailflow.invalid"
+    },
+    {
+      "id": "3d7d4533-9ea2-431f-8bd0-8339babd8103",
+      "username": "demo-associate",
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "Associate",
+      "email": "associate@retailflow.invalid"
+    },
+    {
+      "id": "3d7d4533-9ea2-431f-8bd0-8339babd8104",
+      "username": "demo-viewer",
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "Viewer",
+      "email": "viewer@retailflow.invalid"
+    },
+    {
+      "id": "3d7d4533-9ea2-431f-8bd0-8339babd8105",
+      "username": "demo-disabled",
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "Disabled",
+      "email": "disabled@retailflow.invalid"
+    }
+  ]
+}

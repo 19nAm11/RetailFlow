@@ -1,0 +1,62 @@
+.form,
+.cart {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.header,
+.footer,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.header,
+.footer {
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-5);
+}
+.header > div {
+  min-inline-size: 0;
+}
+
+.form > :first-child {
+  max-inline-size: 28rem;
+}
+
+.header h2 {
+  font-size: var(--text-lg);
+}
+
+.details {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.quantity {
+  width: 8rem;
+}
+
+.product small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.lookup {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.receipt {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+}
+
+.receipt code {
+  overflow-wrap: anywhere;
+}
