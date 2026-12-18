@@ -1,0 +1,18 @@
+# Normalize text in the repository and check it out with LF across platforms.
+* text=auto eol=lf
+
+# Keep Windows command scripts usable with their native line endings.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Treat binary assets and archives as byte-for-byte content.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.woff2 binary

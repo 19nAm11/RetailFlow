@@ -1,0 +1,90 @@
+services:
+  postgres:
+    image: postgres:19.0-bookworm
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-retailflow}
+      POSTGRES_USER: ${POSTGRES_USER:-retailflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or your shell}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    ports:
+      - host_ip: 127.0.0.1
+        published: "${POSTGRES_PORT:-15432}"
+        target: 5432
+        protocol: tcp
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -p 5432 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    stop_grace_period: 30s
+
+  rabbitmq:
+    image: rabbitmq:4.4.1-management
+    profiles: [dev]
+    hostname: retailflow-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-retailflow_dev}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_DEFAULT_VHOST:-retailflow}
+    # Validate on broker startup so PostgreSQL can still start on its own.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ "$${RABBITMQ_DEFAULT_USER}" = guest ] || [ -z "$${RABBITMQ_DEFAULT_PASS}" ] || [ "$${RABBITMQ_DEFAULT_PASS}" = guest ]; then
+          echo 'Set a non-guest RABBITMQ_DEFAULT_USER and a unique RABBITMQ_DEFAULT_PASS in .env or your shell.' >&2
+          exit 1
+        fi
+        exec /usr/local/bin/docker-entrypoint.sh "$$@"
+      - --
+    command: [rabbitmq-server]
+    ports:
+      - host_ip: 127.0.0.1
+        published: "${RABBITMQ_AMQP_PORT:-5672}"
+        target: 5672
+        protocol: tcp
+      - host_ip: 127.0.0.1
+        published: "${RABBITMQ_MANAGEMENT_PORT:-15672}"
+        target: 15672
+        protocol: tcp
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - gosu rabbitmq rabbitmq-diagnostics -q check_running && gosu rabbitmq rabbitmq-diagnostics -q check_port_connectivity
+      interval: 15s
+      timeout: 15s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 30s
+
+  redis:
+    image: redis:8.12.0-alpine
+    profiles: [redis]
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - host_ip: 127.0.0.1
+        published: "${REDIS_PORT:-6379}"
+        target: 6379
+        protocol: tcp
+    networks: [redis-local]
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-e", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+
+networks:
+  redis-local:
+    driver: bridge

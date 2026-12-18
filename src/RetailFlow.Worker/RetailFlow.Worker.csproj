@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UserSecretsId>RetailFlow.Worker-0bcdc237-800e-4f40-8bfc-977504bfc6d7</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../RetailFlow.Application/RetailFlow.Application.csproj" />
+    <ProjectReference Include="../RetailFlow.Infrastructure/RetailFlow.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

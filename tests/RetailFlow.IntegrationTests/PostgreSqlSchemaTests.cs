@@ -1,0 +1,84 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using RetailFlow.Infrastructure.Persistence;
+using Xunit;
+
+namespace RetailFlow.IntegrationTests;
+
+[Collection(PostgreSqlTestCollection.Name)]
+[Trait("Category", "PostgreSql")]
+public sealed class PostgreSqlSchemaTests(PostgreSqlTestDatabase database)
+{
+    [Fact]
+    public Task CanQueryPostgreSqlThroughTheRegisteredContext() =>
+        database.RunAsync(async (options, cancellationToken) =>
+        {
+            await using var isolated = new RetailFlowDbContext(options);
+            await using var services = PersistenceTests.CreateServices(isolated.Database.GetConnectionString()!);
+            await using var scope = services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<RetailFlowDbContext>();
+
+            var result = await db.Database.SqlQueryRaw<int>("SELECT 1 AS \"Value\"").SingleAsync(cancellationToken);
+
+            Assert.Equal(1, result);
+        });
+
+    [Fact]
+    public Task MigrationsInitializeAnEmptyDatabaseAndCanBeRunAgain() =>
+        database.RunAsync(async (options, cancellationToken) =>
+        {
+            await using var db = new RetailFlowDbContext(options);
+
+            Assert.Empty(await ReadSchemaTablesAsync(db, cancellationToken));
+            Assert.Empty(await db.Database.GetAppliedMigrationsAsync(cancellationToken));
+            var configuredMigrations = db.Database.GetMigrations().ToArray();
+            Assert.NotEmpty(configuredMigrations);
+
+            await db.Database.MigrateAsync(cancellationToken);
+
+            Assert.Equal(new[]
+            {
+                "__ef_migrations_history", "access_audit", "analytics_rebuild_runs", "idempotency_records", "inventory",
+                "inventory_movements", "order_analytics", "order_events", "order_items", "orders", "outbox_events", "processed_messages",
+                "products", "stock_reservations", "store_memberships", "stores", "users"
+            }, await ReadSchemaTablesAsync(db, cancellationToken));
+            Assert.Equal(configuredMigrations, await db.Database.GetAppliedMigrationsAsync(cancellationToken));
+
+            await db.Database.MigrateAsync(cancellationToken);
+
+            Assert.Equal(configuredMigrations, await db.Database.GetAppliedMigrationsAsync(cancellationToken));
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync(cancellationToken));
+        });
+
+    [Fact]
+    public Task EachScenarioGetsItsOwnDatabaseAndDropsItAfterUse() =>
+        database.RunAsync(async (outerOptions, cancellationToken) =>
+        {
+            await using var outer = new RetailFlowDbContext(outerOptions);
+            await outer.Database.MigrateAsync(cancellationToken);
+            var outerName = outer.Database.GetDbConnection().Database;
+            var innerName = string.Empty;
+
+            await database.RunAsync(async (innerOptions, innerToken) =>
+            {
+                await using var inner = new RetailFlowDbContext(innerOptions);
+                innerName = inner.Database.GetDbConnection().Database;
+                Assert.NotEqual(outerName, innerName);
+                Assert.Empty(await ReadSchemaTablesAsync(inner, innerToken));
+            });
+
+            var innerExists = await outer.Database.SqlQuery<bool>($"""
+                SELECT EXISTS (SELECT FROM pg_catalog.pg_database WHERE datname = {innerName}) AS "Value"
+                """).SingleAsync(cancellationToken);
+            Assert.False(innerExists);
+            Assert.NotEmpty(await outer.Database.GetAppliedMigrationsAsync(cancellationToken));
+        });
+
+    private static Task<List<string>> ReadSchemaTablesAsync(RetailFlowDbContext db, CancellationToken cancellationToken) =>
+        db.Database.SqlQueryRaw<string>("""
+            SELECT table_name::text AS "Value"
+            FROM information_schema.tables
+            WHERE table_schema = 'retailflow' AND table_type = 'BASE TABLE'
+            ORDER BY table_name COLLATE "C"
+            """).ToListAsync(cancellationToken);
+}
