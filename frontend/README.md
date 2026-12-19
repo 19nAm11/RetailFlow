@@ -18,20 +18,23 @@ npm ci
 npm run dev
 ```
 
-Copy `.env.example` to `.env.local`, fill in the provider settings, and restart Vite. For a local sample workspace without the API or a provider, leave the three OIDC connection values empty and set `VITE_DEMO_MODE=true`. Production builds ignore demo mode and require a configured provider. TypeScript, Vite, and Vitest resolve `@/` from `src/`.
+Open the Vite URL to browse the public site. No provider, account or running API is needed for Home, Features, Architecture, Live Demo or Get Started. The demo simulates a single reservation in browser memory. Get Started explains administrator provisioning. There is no public account creation endpoint.
+
+For a connected workspace, use the quickstart above or copy `.env.example` to `.env.local`, configure the OIDC settings and restart Vite. For the separate development fixture workspace at `/sample`, leave the three OIDC values empty and set `VITE_DEMO_MODE=true`. Production ignores this flag. It never enables access to `/app`. TypeScript, Vite and Vitest resolve `@/` from `src/`.
 
 | Workspace route | Content |
 | --- | --- |
-| `/` | Live Overview with confirmed sales and orders, active holds, low-stock balances, and recent orders. |
-| `/stores` | Live store directory with search, status filters, and cursor pagination. |
-| `/stores/:storeId` | Store location, status, and timestamps. MFA-authorized admins can edit, deactivate, or reactivate stores. |
-| `/products` | Shared product catalog with SKU and name search, status filter, sorting, and cursor pagination. |
-| `/inventory` | On-hand, reserved, and available stock by store. |
-| `/inventory/movements` | Store audit history with product, UTC date, and movement-type filters and cursor pagination. |
-| `/orders` | Live order history with store, status, and UTC creation-date filters. Demo mode shows sample orders and CSV export. |
-| `/orders/:orderId` | Store, recorded order status and total, item price snapshots, reservation deadline, and event history. |
-| `/orders/new` | Live order creation for stores where the account can reserve stock. |
-| `/analytics` | Live confirmed-sales and daily-order charts, ranked products, and low-stock balances. |
+| `/app` | Live Overview with confirmed sales and orders, active holds, low-stock balances, and recent orders. |
+| `/app/stores` | Live store directory with search, status filters, and cursor pagination. |
+| `/app/stores/:storeId` | Store location, status, and timestamps. MFA-authorized admins can edit, deactivate, or reactivate stores. |
+| `/app/products` | Shared product catalog with SKU and name search, status filter, sorting, and cursor pagination. |
+| `/app/inventory` | On-hand, reserved, and available stock by store. |
+| `/app/inventory/movements` | Store audit history with product, UTC date, and movement-type filters and cursor pagination. |
+| `/app/orders` | Live order history with store, status, and UTC creation-date filters. CSV export belongs to the separate development fixtures. |
+| `/app/orders/:orderId` | Store, recorded order status and total, item price snapshots, reservation deadline, and event history. |
+| `/app/orders/new` | Live order creation for stores where the account can reserve stock. |
+| `/app/analytics` | Live confirmed-sales and daily-order charts, ranked products, and low-stock balances. |
+| `/app/settings` | View the verified account, membership count and sign out from the user menu. |
 
 The current store lives in the `store` query parameter. The workspace uses the authenticated store directory and carries the selected store between Overview, Inventory, Orders, Products, and Analytics. The user menu shows the signed-in identity and provides sign-out. Demo mode shows a sample identity and data.
 
@@ -80,7 +83,7 @@ The shell uses regular page links with an active-page indicator and a skip link 
 | Setting | Local behavior |
 | --- | --- |
 | `DEV_API_PROXY_TARGET` | Vite forwards requests under `/api` to `http://127.0.0.1:5080` by default. Override the target for a different local API port. Browser code uses relative `/api/v1` URLs. |
-| `DEV_TLS_CERT_FILE` and `DEV_TLS_KEY_FILE` | Optional paths to trusted localhost PEM files. Set both for `https://localhost:5173`, the origin registered for future OIDC browser flows. |
+| `DEV_TLS_CERT_FILE` and `DEV_TLS_KEY_FILE` | Optional paths to trusted localhost PEM files. Set both for `https://localhost:5173`, the registered local origin. |
 | `VITE_OIDC_PROVIDER` | `keycloak` (default) or `auth0`. Auth0 receives the API audience as an authorization parameter. Keycloak supplies it through its audience mapper. |
 | `VITE_OIDC_ISSUER`, `VITE_OIDC_CLIENT_ID`, `VITE_OIDC_AUDIENCE` | Public settings for the identity provider and API resource. Configure them together. |
 | `VITE_DEMO_MODE` | Optional development-only preview when the provider is unset. Defaults to `false`. |
@@ -136,17 +139,11 @@ Keep a feature's route screens, endpoint adapters, query keys, forms, validators
 
 ## Routing and state
 
-The sample workspace above uses `createBrowserRouter` and a catch-all page. When connecting live workflows, use a public layout, an authenticated shell, a store layout, and an Admin layout. Lazy-load feature routes as they grow. Layout guards wait for session and scope resolution before mounting protected screens or starting their requests. Use route error boundaries for render and navigation failures.
+One `createBrowserRouter` separates [public navigation](src/app/public/PublicLayout.tsx) from the guarded workspace. Public routes are `/`, `/features`, `/architecture`, `/demo`, `/login` and `/register`. Sign In loads the session adapter on demand. Missing or invalid provider configuration shows a local explanation. A failed discovery request leaves the public links usable. The callback and logout URLs remain `/auth/callback` and `/signed-out`.
 
-| UI route | Behavior |
-| --- | --- |
-| `/sign-in`, `/auth/callback`, `/signed-out` | Public OIDC entry, callback, and logout destination. |
-| `/`, `/stores` | Land on the authorized store chooser, with a distinct no-assignment state. |
-| `/stores/:storeId/catalog`, `/stores/:storeId/inventory` | Store catalog and inventory. Put replenishment and audit under inventory. |
-| `/stores/:storeId/orders`, `/stores/:storeId/orders/new`, `/stores/:storeId/orders/:orderId` | Scoped order list, cart, and detail. The list calls `GET /orders?storeId=…`. |
-| `/analytics` | Report filters and results for explicit authorized stores. |
-| `/stores`, `/stores/:storeId` | Live store administration actions for the current MFA-assured Admin session. |
-| `/admin/products`, `/admin/users` | Planned product and access administration for the current MFA-assured Admin session. |
+The former `/sign-in` and `/overview` paths redirect to `/login` and `/app`. Existing feature links such as `/orders/:orderId` and `/inventory/movements` redirect to the same path under `/app` with safe filters. Replace old root dashboard bookmarks with `/app?store=…`. Public root URLs always open Home. Unknown paths and malformed resource IDs show the public 404 screen. A valid resource ID still requires authorization and can return an API-level missing-resource state.
+
+Vite development and preview serve the SPA with HTTP 404 for unknown document paths. A static deployment must configure its own fallback status. Serve the entry document for recognized paths and the same document with status 404 for unknown pages. Route API requests and assets separately. See the [audit and route checks](../docs/checkpoint-i-plus/frontend-auth-audit.md).
 
 Use path parameters for store and resource identity. Use search parameters for shareable, non-sensitive filters, sort, and report bounds. Validate those values on entry and omit defaults consistently. Keep page cursors in query pagination state. Treat `nextCursor` as opaque and repeat the original filters, scope, sort, and limit on subsequent calls. Reset pages when those options change. Keep ephemeral UI state in components. Use a reducer for the cart with one active store at a time and an explicit discard decision before changing stores with a dirty cart. [API pagination](../docs/api-contract.md#pagination-filtering-and-sorting)
 

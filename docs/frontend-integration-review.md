@@ -4,7 +4,7 @@
 
 The authenticated workspace uses same-origin `/api/v1` requests through the shared typed client. The Vite development proxy forwards those requests to ASP.NET Core. PostgreSQL supplies committed order, inventory, store and catalog data. Keycloak supplies the signed local credential. The application uses the backend account profile to determine which controls to offer and the API independently authorizes every protected request.
 
-The sample dashboard, catalog, orders and inventory are available only in explicitly enabled Vite development demo mode. Authenticated screens use live API query states, including real zero values and empty result sets. Production builds require an authentication configuration and do not enable demo mode.
+The live workspace now starts at `/app`. The sample dashboard, catalog, orders and inventory are available at `/sample` only in explicitly enabled Vite development demo mode. The [public site and demo](checkpoint-i-plus/frontend-auth-audit.md) operate independently of the business APIs. Authenticated screens use live API query states, including real zero values and empty result sets. Production builds require authentication configuration for workspace access and do not enable the development fixtures.
 
 ## Screen and API coverage
 
