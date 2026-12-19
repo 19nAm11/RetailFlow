@@ -1,5 +1,7 @@
 # RetailFlow documentation
 
+See [project status](PROJECT_STATUS.md) for the current checkpoint, publication record and verification results.
+
 | Area | Documents |
 | --- | --- |
 | Product | [Requirements](requirements.md), [user stories](user-stories.md), [business rules](business-rules.md) |
