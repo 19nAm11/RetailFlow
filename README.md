@@ -90,7 +90,7 @@ pwsh -NoProfile -File scripts/local-auth.ps1 Worker
 pwsh -NoProfile -File scripts/local-auth.ps1 Web
 ```
 
-Open [https://localhost:5173](https://localhost:5173), sign in as `demo-manager` with the generated password on line two of the ignored `secrets/local-auth/manager-login.txt`, and select **Demo North**. Products, inventory and sales start empty. Follow the [sign-in guide](docs/local-sign-in.md) for Admin MFA enrollment, troubleshooting and shutdown.
+Browse the [public site](https://localhost:5173) and [interactive reservation demo](https://localhost:5173/demo) without signing in. For the [protected workspace](https://localhost:5173/app), sign in as `demo-manager` with the generated password on line two of the ignored `secrets/local-auth/manager-login.txt`, and select **Demo North**. Products, inventory and sales start empty. Follow the [sign-in guide](docs/local-sign-in.md) for Admin MFA enrollment, troubleshooting and shutdown.
 
 Vite proxies `/api/v1` to the [loopback API](http://127.0.0.1:5080/health/ready). [Keycloak discovery](https://localhost:8443/realms/retailflow-dev/.well-known/openid-configuration) uses HTTPS. PostgreSQL listens locally on port 15432 and RabbitMQ on 5672. Redis is optional. Never put credentials in Vite variables or commit generated settings. See [configuration](docs/local-configuration.md).
 
@@ -123,7 +123,7 @@ The frontend checks include ESLint, Prettier, TypeScript and Vitest. Playwright 
 - Account and membership administration and reorder-threshold editing are API-only. The live orders page lacks CSV export.
 - Combined analytics accepts up to 100 stores. Changes from other sessions appear on subsequent reads or refresh. The UI has no push updates.
 - Local tests do not establish production availability, multi-node broker recovery or complete assistive-technology coverage. Future work includes deployment hardening, operational recovery drills and broader browser testing.
-- The [backlog](docs/implementation-backlog.md) describes intended scope. This snapshot covers work through P129 without certifying every backlog item or a production release.
+- The [backlog](docs/implementation-backlog.md) describes intended scope. The [Checkpoint I+ Phase 1 audit](docs/checkpoint-i-plus/frontend-auth-audit.md) covers public and protected routing after P129. The project has no production release.
 
 ## Contributing and license
 

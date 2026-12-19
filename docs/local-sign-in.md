@@ -26,7 +26,7 @@ pwsh -NoProfile -File scripts/local-auth.ps1 Web
 
 Use the HTTPS web address above. It is the exact origin registered with Keycloak. Vite proxies same-origin requests under `/api/v1` to the loopback API. The provider’s browser origin is limited to the HTTPS frontend, and Keycloak only accepts the registered `/auth/callback` and `/signed-out` redirects.
 
-Sign in as `demo-manager`. Setup saves its generated password on line two of the ignored file `secrets/local-auth/manager-login.txt`. Select **Demo North** to browse the store’s catalog, inventory, orders, and analytics. The database contains the existing access fixtures and store records. Products, stock, and sales start empty.
+The root is public. Choose **Sign In**, or open the [protected workspace](https://localhost:5173/app) to sign in as `demo-manager`. Setup saves its generated password on line two of the ignored file `secrets/local-auth/manager-login.txt`. Select **Demo North** to browse the store’s catalog, inventory, orders, and analytics. The database contains the existing access fixtures and store records. Products, stock, and sales start empty.
 
 The manager can perform store-scoped operations. Store and product administration require a RetailFlow Admin with verified MFA. To exercise administration, sign in to the local Keycloak console as `retailflow-bootstrap` using the generated password in `secrets/local-auth/.env`. Set a unique password for `demo-admin` and configure and enroll the OTP flow before using the Admin account. Other imported test identities have no passwords until one is assigned in Keycloak. [Keycloak MFA setup](oidc-authentication.md#local-admin-mfa)
 
@@ -39,7 +39,7 @@ try { node --use-system-ca scripts/smoke-local-auth.cjs } finally { Pop-Location
 
 The smoke check uses the real provider, browser, and API. It checks trusted discovery, the exact login callback, store authorization, protected navigation, and provider logout. It uses the local manager credentials without printing passwords or tokens.
 
-If Vite was already running before setup, reload the HTTPS URL after it restarts. If it still serves the old sign-in message, stop Vite and run the Web command again. Check that `frontend/.env.development.local` uses the issuer, audience, client ID, and TLS paths from `frontend/.env.development.example`. If startup reports a port conflict, stop the other process using that port before starting this stack. The local realm registers fixed loopback addresses.
+If Vite was already running before setup, reload the HTTPS URL after it restarts. If the login page still reports that sign-in is unavailable, stop Vite and run the Web command again. Check that `frontend/.env.development.local` uses the issuer, audience, client ID, and TLS paths from `frontend/.env.development.example`. If startup reports a port conflict, stop the other process using that port before starting this stack. The local realm registers fixed loopback addresses.
 
 Stop the terminal hosts with Ctrl+C. To stop the containers and keep the volumes and accounts, run the following command from the repository root.
 

@@ -223,7 +223,7 @@ test('uses PKCE, restores a protected link, keeps tokens in memory and signs out
     page.getByRole('heading', { name: 'Orders', exact: true }),
   ).toHaveCount(0);
   await page.getByRole('button', { name: 'Continue to sign in' }).click();
-  await expect(page).toHaveURL(`${origin}/orders?store=queens-north`);
+  await expect(page).toHaveURL(`${origin}/app/orders?store=queens-north`);
   await expect(
     page.getByRole('heading', { name: 'Orders', exact: true }),
   ).toBeVisible();
@@ -268,7 +268,7 @@ test('ends the session on expiry and offers sign-in back to the same route', asy
   page,
 }) => {
   await provider(page, { expiresIn: 3 });
-  await page.goto('/inventory');
+  await page.goto('/app/inventory');
   await page.getByRole('button', { name: 'Continue to sign in' }).click();
   await expect(
     page.getByRole('heading', { name: 'Inventory', exact: true }),
@@ -277,7 +277,7 @@ test('ends the session on expiry and offers sign-in back to the same route', asy
     page.getByRole('heading', { name: 'Sign in again' }),
   ).toBeVisible({ timeout: 8000 });
   await expect(page).toHaveURL(
-    /\/sign-in\?returnTo=%2Finventory&reason=session-expired$/,
+    /\/login\?returnTo=%2Fapp%2Finventory&reason=session-expired$/,
   );
   await page.reload();
   await expect(
@@ -290,7 +290,7 @@ for (const status of [401, 403]) {
     page,
   }) => {
     await provider(page, { accountStatus: status });
-    await page.goto('/analytics');
+    await page.goto('/app/analytics');
     await page.getByRole('button', { name: 'Continue to sign in' }).click();
     await expect(
       page.getByRole('heading', {
@@ -337,7 +337,7 @@ test('retries an unavailable account check and requires fresh authorization afte
   await expect(
     page.getByRole('heading', { name: 'Sign in to RetailFlow' }),
   ).toBeVisible();
-  await expect(page).toHaveURL(/\/sign-in\?returnTo=%2Fproducts$/);
+  await expect(page).toHaveURL(/\/login\?returnTo=%2Fapp%2Fproducts$/);
 });
 
 test('rejects an ID token with the wrong nonce', async ({ page }) => {
@@ -393,7 +393,7 @@ const storeFixture = (
   updatedAt: '2026-01-02T00:00:00Z',
 });
 
-async function openOverview(page: Page, path = '/') {
+async function openOverview(page: Page, path = '/app') {
   await provider(page);
   await page.goto(path);
   await page.getByRole('button', { name: 'Continue to sign in' }).click();
@@ -562,7 +562,7 @@ test('keeps successful panels visible when sales fail and recovers with retry', 
     route.fulfill({ json: { items: [], nextCursor: null } }),
   );
 
-  await openOverview(page, `/?store=${northId}`);
+  await openOverview(page, `/app?store=${northId}`);
   await expect(page.getByRole('alert')).toContainText(
     'Couldn’t load confirmed sales and orders.',
   );
@@ -597,7 +597,7 @@ test('does not request metrics for an unlisted store or a user without visible s
   await page.route('**/api/v1/stores?*', (route) =>
     route.fulfill({ json: { items: [], nextCursor: null } }),
   );
-  await openOverview(page, `/?store=${northId}`);
+  await openOverview(page, `/app?store=${northId}`);
   await expect(
     page.getByText('No stores are available for this account.'),
   ).toBeVisible();
@@ -671,7 +671,7 @@ test('loads the store directory, pages with the server cursor, filters, and rest
   await expect(page.getByRole('button', { name: 'Edit store' })).toHaveCount(0);
   await expect(
     page.getByRole('link', { name: 'View store overview' }),
-  ).toHaveAttribute('href', `/?store=${northId}`);
+  ).toHaveAttribute('href', `/app?store=${northId}`);
   await page.getByRole('link', { name: 'Back to stores' }).click();
   await expect(page.getByLabel('Search stores')).toHaveValue('Market');
   await expect(page.getByLabel('Store status')).toHaveValue('active');
@@ -689,7 +689,7 @@ test('restores a protected store link and handles a forbidden detail without sho
   );
   await page.goto(`/stores/${southId}`);
   await page.getByRole('button', { name: 'Continue to sign in' }).click();
-  await expect(page).toHaveURL(`${origin}/stores/${southId}`);
+  await expect(page).toHaveURL(`${origin}/app/stores/${southId}`);
   await expect(
     page.getByRole('alert').filter({ hasText: 'You don’t have permission' }),
   ).toBeVisible();
@@ -739,7 +739,7 @@ test('lets an MFA-authorized admin create, edit, and deactivate stores through t
   await add.getByLabel('Country code').fill('US');
   await add.getByRole('button', { name: 'Save store' }).click();
 
-  await expect(page).toHaveURL(`${origin}/stores/${northId}`);
+  await expect(page).toHaveURL(`${origin}/app/stores/${northId}`);
   await page.getByRole('button', { name: 'Edit store' }).click();
   const edit = page.getByRole('dialog', { name: 'Edit store' });
   await expect(edit.getByLabel('Store name')).toBeFocused();
@@ -882,7 +882,7 @@ test('validates creation before sending and keeps inputs through API errors and 
   await expect(code).not.toHaveAttribute('aria-invalid', 'true');
   await save.click();
   await expect(add).toBeHidden();
-  await expect(page).toHaveURL(`${origin}/stores/${northId}`);
+  await expect(page).toHaveURL(`${origin}/app/stores/${northId}`);
   await expect.poll(() => submissions.length).toBe(3);
 });
 
@@ -1518,7 +1518,7 @@ test('shows physical stock separately, searches server-side, and starts a fresh 
     page
       .getByRole('navigation', { name: 'Workspace' })
       .getByRole('link', { name: 'Overview' }),
-  ).toHaveAttribute('href', `/?store=${southId}`);
+  ).toHaveAttribute('href', `/app?store=${southId}`);
 });
 
 test('waits for a selected authorized store, and handles empty or denied inventory', async ({
@@ -1549,7 +1549,7 @@ test('waits for a selected authorized store, and handles empty or denied invento
         });
   });
 
-  await page.goto('/inventory');
+  await page.goto('/app/inventory');
   await page.getByRole('button', { name: 'Continue to sign in' }).click();
   const picker = page.getByLabel('Current store');
   await expect(
@@ -3208,7 +3208,7 @@ test('charts live analytics with exact USD values, date and store filters, and c
     return route.fulfill({ json: { items: [balance], nextCursor: null } });
   });
 
-  await page.goto('/analytics?from=2026-12-15&through=2026-12-17');
+  await page.goto('/app/analytics?from=2026-12-15&through=2026-12-17');
   await page.getByRole('button', { name: 'Continue to sign in' }).click();
   await expect(page.getByText('Loading confirmed sales…')).toBeVisible();
   await expect(
@@ -3346,4 +3346,157 @@ test('keeps analytics empty states separate from errors and retries a single pan
   await expect(
     page.getByText('No product sales were confirmed in this period.'),
   ).toBeVisible();
+});
+
+test('public browsing survives failed discovery without calling protected APIs', async ({
+  page,
+}) => {
+  const business: string[] = [];
+  let discovery = 0;
+  await page.route('**/api/v1/**', (route) => {
+    business.push(new URL(route.request().url()).pathname);
+    return route.abort();
+  });
+  await page.route(issuer + '**', (route) => {
+    discovery++;
+    return route.abort();
+  });
+  for (const path of [
+    '/',
+    '/features',
+    '/demo',
+    '/architecture',
+    '/register',
+    '/login',
+  ]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(origin + path);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(
+      page.getByRole('navigation', { name: 'Workspace' }),
+    ).toHaveCount(0);
+  }
+  expect(discovery).toBe(0);
+  await page.getByRole('button', { name: 'Continue to sign in' }).click();
+  await expect(page.getByRole('alert')).toContainText('couldn’t reach');
+  expect(discovery).toBeGreaterThan(0);
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Live Demo' })
+    .click();
+  await page.getByRole('button', { name: 'Reserve 3 units' }).click();
+  await expect(page.getByRole('main').getByRole('status')).toContainText(
+    'on hold',
+  );
+  expect(business).toEqual([]);
+});
+
+test('every protected entry requires login before business requests', async ({
+  page,
+}) => {
+  const business: string[] = [];
+  await page.route('**/api/v1/**', (route) => {
+    business.push(route.request().method());
+    return route.abort();
+  });
+  for (const path of [
+    '/app',
+    '/app/stores',
+    '/app/products',
+    '/app/inventory',
+    '/app/orders',
+    '/app/analytics',
+    '/app/settings',
+    '/app/orders/new',
+    '/app/inventory/movements',
+    '/app/stores/' + northId,
+    '/app/orders/' + northId,
+  ]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(
+      origin +
+        '/login' +
+        (path === '/app' ? '' : '?returnTo=' + encodeURIComponent(path)),
+    );
+    await expect(
+      page.getByRole('heading', { name: 'Sign in to RetailFlow' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('navigation', { name: 'Workspace' }),
+    ).toHaveCount(0);
+  }
+  expect(business).toEqual([]);
+});
+
+test('restores a legacy sign-in link to protected settings and keeps access across navigation', async ({
+  page,
+}) => {
+  const fixture = await provider(page);
+  await page.goto('/sign-in?returnTo=%2Fapp%2Fsettings');
+  await expect(page).toHaveURL(origin + '/login?returnTo=%2Fapp%2Fsettings');
+  await page.getByRole('button', { name: 'Continue to sign in' }).click();
+  await expect(page).toHaveURL(origin + '/app/settings');
+  await expect(
+    page.getByRole('heading', { name: 'Casey Rivera' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('combobox', { name: 'Current store' }),
+  ).toHaveCount(0);
+  await page
+    .getByRole('navigation', { name: 'Workspace' })
+    .getByRole('link', { name: 'Orders' })
+    .click();
+  await expect(page).toHaveURL(origin + '/app/orders');
+  await page
+    .getByRole('button', { name: 'User menu for Casey Rivera' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Settings' }).click();
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  expect(fixture.exchanges()).toBe(1);
+});
+
+for (const target of ['//outside.test/', '/login?returnTo=/login']) {
+  test(
+    'falls back to overview without redirect loops for ' + target,
+    async ({ page }) => {
+      const fixture = await provider(page);
+      await page.goto('/login?returnTo=' + encodeURIComponent(target));
+      await page.getByRole('button', { name: 'Continue to sign in' }).click();
+      await expect(page).toHaveURL(origin + '/app');
+      await expect(
+        page.getByRole('heading', { name: 'Dashboard overview' }),
+      ).toBeVisible();
+      expect(fixture.exchanges()).toBe(1);
+    },
+  );
+}
+
+test('blocked OIDC transaction storage leaves public browsing usable and workspace closed', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get() {
+        throw new DOMException('Storage blocked', 'SecurityError');
+      },
+    });
+  });
+  await page.goto('/features');
+  await expect(
+    page.getByRole('heading', { name: 'One workspace for your stores' }),
+  ).toBeVisible();
+  await page.goto('/app/settings');
+  await expect(
+    page.getByRole('heading', { name: 'Sign-in unavailable' }),
+  ).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Architecture' })
+    .click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'How an order moves through RetailFlow',
+  );
+  await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(
+    0,
+  );
 });

@@ -33,7 +33,7 @@ export function StoreDetailsPage() {
 
   return (
     <>
-      <Link className={styles.backLink} to={`/stores${search}`}>
+      <Link className={styles.backLink} to={`/app/stores${search}`}>
         <ArrowLeft size={16} aria-hidden="true" /> Back to stores
       </Link>
       <PageHeading
@@ -111,12 +111,15 @@ export function StoreDetailsPage() {
               </div>
             </dl>
             <div className={`${styles.detailFooter} ${styles.detailsActions}`}>
-              <Link className={styles.detailsLink} to={`/?store=${store.id}`}>
+              <Link
+                className={styles.detailsLink}
+                to={`/app?store=${store.id}`}
+              >
                 <BarChart3 size={17} aria-hidden="true" /> View store overview
               </Link>
               <Link
                 className={styles.detailsLink}
-                to={`/inventory?store=${store.id}`}
+                to={`/app/inventory?store=${store.id}`}
               >
                 <Boxes size={17} aria-hidden="true" /> View store inventory
               </Link>

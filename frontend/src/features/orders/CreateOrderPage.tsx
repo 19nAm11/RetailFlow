@@ -282,7 +282,7 @@ function OrderForm({
         <div className={styles.actions}>
           <Link
             className={pageStyles.link}
-            to={`/orders/${receipt.id}?${new URLSearchParams({ store: receipt.storeId })}`}
+            to={`/app/orders/${receipt.id}?${new URLSearchParams({ store: receipt.storeId })}`}
             onClick={() => remember(null)}
           >
             View order details
@@ -292,7 +292,7 @@ function OrderForm({
           </Button>
           <Link
             className={pageStyles.link}
-            to="/orders"
+            to="/app/orders"
             onClick={() => remember(null)}
           >
             Back to Orders
@@ -476,7 +476,7 @@ export function CreateOrderPage() {
         title="Create order"
         description="Build a cart and reserve stock at one store."
       >
-        <Link to="/orders" className={pageStyles.link}>
+        <Link to="/app/orders" className={pageStyles.link}>
           Back to Orders
         </Link>
       </PageHeading>

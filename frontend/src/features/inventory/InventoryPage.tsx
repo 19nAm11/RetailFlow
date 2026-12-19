@@ -205,7 +205,7 @@ export function InventoryPage() {
             <Link
               className={pageStyles.link}
               to={scopedPath(
-                '/inventory/movements',
+                '/app/inventory/movements',
                 selectedStore &&
                   canAuditInventory(session.account, selectedStore)
                   ? selectedStore.id

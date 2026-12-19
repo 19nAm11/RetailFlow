@@ -78,7 +78,7 @@ async function main() {
         })
         .toBe(true);
     }
-    assert.equal((await page.goto(`${web}/?store=${north}`)).status(), 200);
+    assert.equal((await page.goto(`${web}/app?store=${north}`)).status(), 200);
     await expect(
       page.getByRole('heading', { name: 'Sign in to RetailFlow' }),
     ).toBeVisible();
@@ -122,7 +122,7 @@ async function main() {
     await expect(
       page.getByRole('heading', { name: 'Dashboard overview' }),
     ).toBeVisible();
-    assert.equal(page.url(), `${web}/?store=${north}`);
+    assert.equal(page.url(), `${web}/app?store=${north}`);
     assert.ok(authorization?.startsWith('Bearer '));
     assert.equal(
       await page.evaluate(() =>
@@ -302,7 +302,7 @@ async function main() {
     await expect(
       page.getByRole('heading', { name: 'Signed out' }),
     ).toBeVisible();
-    await page.goto(`${web}/orders`);
+    await page.goto(`${web}/app/orders`);
     await expect(
       page.getByRole('heading', { name: 'Sign in to RetailFlow' }),
     ).toBeVisible();

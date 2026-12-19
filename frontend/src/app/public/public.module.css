@@ -1,0 +1,496 @@
+.site {
+  --width: 74rem;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: #191a35;
+}
+.site a {
+  text-decoration: none;
+}
+.content {
+  flex: 1;
+}
+.bar,
+.wrap,
+.section {
+  width: min(var(--width), 90%);
+  margin-inline: auto;
+}
+.header {
+  border-bottom: 1px solid var(--border);
+}
+.bar,
+.navigation,
+.brand,
+.actions,
+.primary,
+.secondary,
+.sectionTop,
+.receipt,
+.chartTitle,
+.reportTitle,
+.reportTitle span,
+.footer nav {
+  display: flex;
+  align-items: center;
+}
+.bar {
+  min-height: 5rem;
+  gap: clamp(2rem, 6vw, 6rem);
+  justify-content: space-between;
+}
+.brand {
+  gap: 0.6rem;
+  letter-spacing: -0.045em;
+  font-size: 1.36rem;
+  font-weight: 780;
+}
+.brand span,
+.icon,
+.receipt > span {
+  display: grid;
+  place-items: center;
+  border-radius: 0.68rem;
+  flex: none;
+}
+.brand span {
+  width: 2.32rem;
+  height: 2.32rem;
+  background: var(--accent);
+  color: white;
+}
+.navigation,
+.footer nav {
+  gap: clamp(1.2rem, 2.45vw, 2.15rem);
+}
+.navigation {
+  flex: 1;
+}
+.navigation a,
+.footer nav a,
+.drawer a {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap-size);
+  font-size: 0.91rem;
+  font-weight: 580;
+  color: #424960;
+}
+.navigation a[aria-current],
+.navigation a:hover,
+.drawer a[aria-current],
+.drawer a:hover,
+.footer nav a:hover {
+  color: var(--accent);
+}
+.navigation .login {
+  margin-left: auto;
+  color: var(--text);
+}
+.mobile {
+  display: none;
+}
+.drawer {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 1.4rem;
+}
+.drawer a {
+  text-decoration: none;
+}
+.actions {
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  margin-top: 2rem;
+}
+a.primary,
+a.secondary {
+  justify-content: center;
+  gap: 0.65rem;
+  min-height: 3.15rem;
+  font-weight: 650;
+  font-size: 0.96rem;
+  padding: 0.75rem 1.35rem;
+  border-radius: 0.68rem;
+  border: 1px solid transparent;
+}
+a.primary,
+.navigation a.primary:hover,
+.drawer a.primary:hover {
+  color: white;
+  background: var(--accent);
+  box-shadow: 0 4px 12px #5636d826;
+}
+a.primary:hover,
+.navigation a.primary:hover,
+.drawer a.primary:hover {
+  background: var(--accent-hover);
+}
+a.secondary {
+  background: white;
+  border-color: #cdd1e0;
+  color: var(--text);
+}
+a.secondary:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.navigation .primary,
+.sectionTop .secondary {
+  min-height: 2.7rem;
+  padding: 0.55rem 1.05rem;
+  font-size: 0.9rem;
+}
+.hero {
+  background:
+    radial-gradient(ellipse at 80% 55%, #e6deff 0%, transparent 54%),
+    linear-gradient(110deg, #fff 10%, #f5f4ff);
+  border-bottom: 1px solid #e8e5f7;
+  overflow: clip;
+}
+.wrap {
+  display: grid;
+  grid-template-columns: 1.02fr 1fr;
+  gap: 5%;
+  align-items: center;
+  padding-block: clamp(4rem, 7.25vw, 6.75rem);
+}
+.kicker {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  color: var(--accent);
+  font-weight: 730;
+  letter-spacing: 0.1em;
+  margin-bottom: 1.35rem;
+}
+.kicker span {
+  width: 1.8rem;
+  height: 2px;
+  background: currentColor;
+}
+.content h1,
+.content h2,
+.content h3 {
+  line-height: 1.12;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+.content h1 {
+  font-size: clamp(2.15rem, 4.1vw, 3.65rem);
+  max-width: 24ch;
+  font-weight: 740;
+}
+.content h1:focus {
+  outline: none;
+}
+.copy h1 {
+  font-size: clamp(2.55rem, 5.2vw, 4.65rem);
+  letter-spacing: -0.061em;
+  line-height: 1.06;
+}
+.copy em {
+  font-style: normal;
+  color: var(--accent);
+}
+.lead {
+  color: var(--muted);
+  margin-top: 1.3rem;
+  font-size: clamp(1rem, 1.4vw, 1.2rem);
+  max-width: 61ch;
+  line-height: 1.65;
+}
+.copy .lead {
+  max-width: 42ch;
+}
+.preview {
+  position: relative;
+  padding: 0 1.6rem 1.7rem 0;
+  isolation: isolate;
+}
+.preview:before {
+  content: '';
+  position: absolute;
+  inset: -14% -12% -8% -10%;
+  z-index: -1;
+  background: radial-gradient(#a092dc 1px, transparent 1.2px) 0 0 / 17px 17px;
+  mask-image: linear-gradient(125deg, transparent 20%, #0009 65%, transparent);
+}
+.report,
+.receipt,
+.example {
+  background: white;
+  border-radius: 1.2rem;
+  border: 1px solid #e4e1f5;
+  box-shadow:
+    0 24px 60px #4129881a,
+    0 4px 12px #3628660a;
+}
+.report {
+  padding: clamp(1rem, 2vw, 1.85rem);
+}
+.reportTitle,
+.chartTitle,
+.sectionTop,
+.days {
+  justify-content: space-between;
+}
+.reportTitle span {
+  gap: 0.6rem;
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+.reportTitle svg {
+  color: var(--accent);
+}
+.reportTitle small {
+  font-size: 0.74rem;
+  color: #57469a;
+  background: #f3f0ff;
+  padding: 0.24rem 0.6rem;
+  border-radius: 2rem;
+  font-weight: 620;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  gap: 0.45rem;
+  border-block: 1px solid var(--border);
+  margin: 1.4rem 0;
+  padding-block: 1.1rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.metrics strong,
+.metrics dd {
+  display: block;
+  margin: 0.1rem 0 0;
+  color: var(--text);
+  font-size: clamp(1.25rem, 2.05vw, 1.8rem);
+  letter-spacing: -0.045em;
+  font-weight: 700;
+}
+.chartTitle {
+  font-weight: 650;
+  font-size: 0.94rem;
+}
+.chartTitle span,
+.days,
+.receipt small {
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.chart {
+  width: 100%;
+  display: block;
+  overflow: visible;
+  margin-top: 0.8rem;
+}
+.days {
+  display: flex;
+}
+.receipt {
+  position: absolute;
+  bottom: -1.55rem;
+  right: 0;
+  gap: 0.85rem;
+  padding: 0.95rem 1.1rem;
+  border-radius: 1rem;
+  box-shadow: 0 12px 28px #39257224;
+}
+.receipt > span {
+  color: var(--success);
+  background: var(--success-soft);
+  width: 2.55rem;
+  height: 2.55rem;
+}
+.receipt > svg {
+  color: var(--success);
+  margin-left: 0.75rem;
+}
+.receipt strong,
+.receipt small {
+  display: block;
+}
+.receipt strong {
+  font-size: 0.92rem;
+}
+.section {
+  padding-block: clamp(3rem, 5.25vw, 5rem);
+}
+.sectionTop {
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.content h2 {
+  font-size: clamp(1.75rem, 2.8vw, 2.45rem);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.35rem;
+  margin-top: 2rem;
+}
+.grid article {
+  padding: 1.65rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: var(--shadow-card);
+}
+.icon {
+  color: var(--accent);
+  background: var(--accent-soft);
+  width: 3rem;
+  height: 3rem;
+}
+.grid article:nth-child(3n + 2) .icon {
+  color: var(--info);
+  background: var(--info-soft);
+}
+.grid article:nth-child(3n) .icon {
+  color: var(--success);
+  background: var(--success-soft);
+}
+.grid h3,
+.flow h2,
+.example h2 {
+  font-size: 1.26rem;
+  letter-spacing: -0.03em;
+}
+.grid h3 {
+  margin-top: 1.25rem;
+}
+.grid p,
+.flow p,
+.example p {
+  margin-top: 0.6rem;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.flow {
+  padding: 0;
+  list-style: none;
+  margin-block: 2rem;
+  max-width: 50rem;
+}
+.flow li {
+  display: flex;
+  gap: 1.25rem;
+  padding-block: 1.35rem;
+  border-top: 1px solid var(--border);
+}
+.example {
+  max-width: 35rem;
+  margin-top: 2rem;
+  padding: clamp(1rem, 4vw, 2rem);
+}
+.example .metrics {
+  grid-template-columns: repeat(3, 1fr);
+}
+.footer {
+  border-top: 1px solid var(--border);
+  background: var(--canvas);
+}
+.footer .bar {
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding-block: 1.25rem;
+}
+.footer nav {
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+}
+.footer .brand {
+  font-size: 1.1rem;
+}
+.footer .brand span {
+  width: 2rem;
+  height: 2rem;
+}
+@media (max-width: 55.999rem) {
+  .navigation {
+    display: none;
+  }
+  .mobile {
+    display: block;
+  }
+  .bar {
+    min-height: 4.3rem;
+  }
+  .wrap {
+    grid-template-columns: 1fr;
+    gap: 3rem;
+    padding-block: 3.5rem 5rem;
+  }
+  .copy,
+  .preview {
+    width: min(100%, 34rem);
+    margin: auto;
+  }
+  .copy h1 {
+    font-size: clamp(2.35rem, 9vw, 4.25rem);
+  }
+  .grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 40rem) {
+  .grid {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+  .grid article {
+    padding: 1.25rem;
+  }
+  .kicker {
+    font-size: 0.68rem;
+    letter-spacing: 0.06em;
+  }
+  .preview {
+    padding-right: 0;
+  }
+  .reportTitle span {
+    font-size: 0.92rem;
+    gap: 0.35rem;
+  }
+  .reportTitle small,
+  .metrics,
+  .days {
+    font-size: 0.7rem;
+  }
+  .reportTitle small {
+    padding: 0.2rem 0.35rem;
+  }
+  .metrics {
+    margin: 1rem 0;
+    padding-block: 0.95rem;
+  }
+  .receipt {
+    right: 0.65rem;
+    bottom: -2rem;
+    padding: 0.6rem 0.8rem;
+  }
+  .receipt strong {
+    font-size: 0.8rem;
+  }
+  .actions {
+    gap: 0.65rem;
+  }
+  .actions a {
+    font-size: 0.89rem;
+    padding: 0.65rem 0.8rem;
+    gap: 0.4rem;
+  }
+  .sectionTop .secondary {
+    min-height: var(--tap-size);
+  }
+  .footer nav {
+    gap: 0.25rem 1rem;
+  }
+}

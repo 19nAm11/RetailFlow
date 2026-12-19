@@ -2,12 +2,12 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
 const routes = [
-  ['/', 'Dashboard overview'],
-  ['/stores', 'Stores'],
-  ['/products', 'Products'],
-  ['/inventory', 'Inventory'],
-  ['/orders', 'Orders'],
-  ['/analytics', 'Analytics'],
+  ['/sample', 'Dashboard overview'],
+  ['/sample/stores', 'Stores'],
+  ['/sample/products', 'Products'],
+  ['/sample/inventory', 'Inventory'],
+  ['/sample/orders', 'Orders'],
+  ['/sample/analytics', 'Analytics'],
 ] as const;
 
 for (const width of [320, 375, 768, 1440]) {
@@ -66,7 +66,7 @@ test('keyboard can scroll a narrow data table and escape a labeled dialog', asyn
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 700 });
-  await page.goto('/orders');
+  await page.goto('/sample/orders');
   const region = page.getByRole('region', { name: 'Recent orders table' });
   await expect(region).toHaveAccessibleDescription(
     'Scroll horizontally to see more columns.',
@@ -99,7 +99,7 @@ test('keyboard can scroll a narrow data table and escape a labeled dialog', asyn
 test('control and focus boundary colors meet non-text contrast', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto('/sample');
   const contrast = await page.evaluate(() => {
     const styles = getComputedStyle(document.documentElement);
     const luminance = (hex: string) =>
@@ -139,7 +139,7 @@ test('sales chart has a keyboard-operable exact-data table', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 700 });
-  await page.goto('/');
+  await page.goto('/sample');
   const disclosure = page.getByText('View sales comparison data', {
     exact: true,
   });

@@ -1,56 +1,162 @@
-import { scopedPath, useStoreScope } from '@/features/stores/storeScope';
-import { PageHeading } from '@/shared/ui/PageHeading';
-import { ConnectionNotice } from '@/shared/ui/requestFeedback';
-import { RouteFailure } from './RouteFailure';
-import styles from '@/shared/ui/page.module.css';
 import {
   createBrowserRouter,
-  Link,
   Navigate,
+  Outlet,
   RouterProvider,
   useLocation,
 } from 'react-router';
+import type { RouteObject } from 'react-router';
+import { ConnectionNotice } from '@/shared/ui/requestFeedback';
+import { isPage, samplePaths } from '@/shared/auth/paths';
+import { safeReturnPath, signInPath } from '@/shared/auth/returnPath';
+import { RouteFailure } from './RouteFailure';
+import { PublicLayout } from './public/PublicLayout';
 import {
-  AuthCallback,
-  RequireSession,
-  SignedOutPage,
-  SignInPage,
-} from './AuthRoutes';
+  Home,
+  Features,
+  Architecture,
+  Demo,
+  Register,
+  NotFound,
+} from './public/PublicPages';
 
-function NotFound() {
-  const { scope } = useStoreScope();
-  return (
-    <>
-      <PageHeading
-        title="Page not found"
-        description="The requested page could not be found."
-      />
-      <Link className={styles.link} to={scopedPath('/', scope)}>
-        Return to Overview
-      </Link>
-    </>
-  );
+const allowSample =
+  import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true';
+
+function PageBoundary() {
+  const { pathname } = useLocation();
+  if (pathname === '/index.html') return <Navigate replace to="/" />;
+  // React Router matches case-insensitively by default. Use the same path
+  // rules as the document server before mounting any matched page.
+  if (!isPage(pathname, allowSample)) {
+    return (
+      <PublicLayout>
+        <NotFound />
+      </PublicLayout>
+    );
+  }
+  return <Outlet />;
 }
 
-function OverviewRedirect() {
-  const { search } = useLocation();
-  return <Navigate replace to={{ pathname: '/', search }} />;
+function LegacyRoute() {
+  const { pathname, search, hash } = useLocation();
+  if (pathname.replace(/\/+$/, '') === '/sign-in') {
+    const params = new URLSearchParams(search);
+    return (
+      <Navigate
+        replace
+        to={signInPath(
+          params.get('returnTo'),
+          params.get('reason') === 'session-expired',
+        )}
+      />
+    );
+  }
+  return <Navigate replace to={safeReturnPath(pathname + search + hash)} />;
+}
+
+const features: RouteObject[] = [
+  {
+    index: true,
+    lazy: async () => ({
+      Component: (await import('@/features/dashboard/OverviewPage'))
+        .OverviewPage,
+    }),
+  },
+
+  {
+    path: 'stores',
+    lazy: async () => ({
+      Component: (await import('@/features/stores/StoresPage')).StoresPage,
+    }),
+  },
+  {
+    path: 'stores/:storeId',
+    lazy: async () => ({
+      Component: (await import('@/features/stores/StoreDetailsPage'))
+        .StoreDetailsPage,
+    }),
+  },
+  {
+    path: 'products',
+    lazy: async () => ({
+      Component: (await import('@/features/catalog/ProductsPage')).ProductsPage,
+    }),
+  },
+  {
+    path: 'inventory',
+    lazy: async () => ({
+      Component: (await import('@/features/inventory/InventoryPage'))
+        .InventoryPage,
+    }),
+  },
+  {
+    path: 'inventory/movements',
+    lazy: async () => ({
+      Component: (await import('@/features/inventory/MovementHistoryPage'))
+        .MovementHistoryPage,
+    }),
+  },
+  {
+    path: 'orders',
+    lazy: async () => ({
+      Component: (await import('@/features/dashboard/OrdersPage')).OrdersPage,
+    }),
+  },
+  {
+    path: 'orders/new',
+    lazy: async () => ({
+      Component: (await import('@/features/orders/CreateOrderPage'))
+        .CreateOrderPage,
+    }),
+  },
+  {
+    path: 'orders/:orderId',
+    lazy: async () => ({
+      Component: (await import('@/features/orders/OrderDetailsPage'))
+        .OrderDetailsPage,
+    }),
+  },
+  {
+    path: 'analytics',
+    lazy: async () => ({
+      Component: (await import('@/features/analytics/AnalyticsPage'))
+        .AnalyticsPage,
+    }),
+  },
+
+  {
+    path: 'settings',
+    lazy: async () => ({
+      Component: (await import('./SettingsPage')).SettingsPage,
+    }),
+  },
+];
+function workspace(sample: boolean): RouteObject {
+  return {
+    path: sample ? '/sample' : '/app',
+    lazy: async () => {
+      const auth = await import('./AuthRoutes');
+      return { Component: sample ? auth.RequireSample : auth.RequireSession };
+    },
+    children: [
+      {
+        lazy: async () => ({
+          Component: (await import('./AppShell')).AppShell,
+        }),
+        children: sample
+          ? features.filter(
+              (route) => route.index || samplePaths.includes('/' + route.path),
+            )
+          : features,
+      },
+    ],
+  };
 }
 
 const router = createBrowserRouter([
-  { path: '/sign-in', Component: SignInPage, ErrorBoundary: RouteFailure },
   {
-    path: '/auth/callback',
-    Component: AuthCallback,
-    ErrorBoundary: RouteFailure,
-  },
-  {
-    path: '/signed-out',
-    Component: SignedOutPage,
-    ErrorBoundary: RouteFailure,
-  },
-  {
-    Component: RequireSession,
+    Component: PageBoundary,
     ErrorBoundary: RouteFailure,
     HydrateFallback: () => (
       <main aria-busy="true">
@@ -59,85 +165,36 @@ const router = createBrowserRouter([
     ),
     children: [
       {
-        lazy: async () => ({
-          Component: (await import('./AppShell')).AppShell,
-        }),
+        Component: PublicLayout,
         children: [
+          { index: true, Component: Home },
+          { path: '/features', Component: Features },
+          { path: '/architecture', Component: Architecture },
+          { path: '/demo', Component: Demo },
+          { path: '/register', Component: Register },
           {
-            index: true,
+            path: '/login',
             lazy: async () => ({
-              Component: (await import('@/features/dashboard/OverviewPage'))
-                .OverviewPage,
+              Component: (await import('./AuthRoutes')).SignInPage,
             }),
           },
-          { path: 'overview', Component: OverviewRedirect },
-          {
-            path: 'stores',
-            lazy: async () => ({
-              Component: (await import('@/features/stores/StoresPage'))
-                .StoresPage,
-            }),
-          },
-          {
-            path: 'stores/:storeId',
-            lazy: async () => ({
-              Component: (await import('@/features/stores/StoreDetailsPage'))
-                .StoreDetailsPage,
-            }),
-          },
-          {
-            path: 'products',
-            lazy: async () => ({
-              Component: (await import('@/features/catalog/ProductsPage'))
-                .ProductsPage,
-            }),
-          },
-          {
-            path: 'inventory',
-            lazy: async () => ({
-              Component: (await import('@/features/inventory/InventoryPage'))
-                .InventoryPage,
-            }),
-          },
-          {
-            path: 'inventory/movements',
-            lazy: async () => ({
-              Component: (
-                await import('@/features/inventory/MovementHistoryPage')
-              ).MovementHistoryPage,
-            }),
-          },
-          {
-            path: 'orders',
-            lazy: async () => ({
-              Component: (await import('@/features/dashboard/OrdersPage'))
-                .OrdersPage,
-            }),
-          },
-          {
-            path: 'orders/new',
-            lazy: async () => ({
-              Component: (await import('@/features/orders/CreateOrderPage'))
-                .CreateOrderPage,
-            }),
-          },
-          {
-            path: 'orders/:orderId',
-            lazy: async () => ({
-              Component: (await import('@/features/orders/OrderDetailsPage'))
-                .OrderDetailsPage,
-            }),
-          },
-          {
-            path: 'analytics',
-            lazy: async () => ({
-              Component: (await import('@/features/analytics/AnalyticsPage'))
-                .AnalyticsPage,
-            }),
-          },
-          { path: '*', Component: NotFound },
+          { path: '*', Component: LegacyRoute },
         ],
       },
+      {
+        path: '/auth/callback',
+        lazy: async () => ({
+          Component: (await import('./AuthRoutes')).AuthCallback,
+        }),
+      },
+      {
+        path: '/signed-out',
+        lazy: async () => ({
+          Component: (await import('./AuthRoutes')).SignedOutPage,
+        }),
+      },
+      workspace(false),
+      ...(allowSample ? [workspace(true)] : []),
     ],
   },
 ]);

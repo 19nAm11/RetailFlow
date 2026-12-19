@@ -49,6 +49,7 @@ function Navigation({
   liveStoreId?: string;
   onNavigate?: (path: string) => void;
 }) {
+  const base = useSession().kind === 'demo' ? '/sample' : '/app';
   return (
     <nav className={styles.navigation} aria-label="Workspace">
       <p>Workspace</p>
@@ -62,7 +63,7 @@ function Navigation({
                 path !== '/orders'
               }
               to={scopedPath(
-                path,
+                path === '/' ? base : base + path,
                 liveStoreId &&
                   [
                     '/',
@@ -176,8 +177,10 @@ function UserMenu({
           <Menu.Item
             className={styles.menuItem}
             onSelect={() => {
-              moved.current = pathname !== '/stores';
-              if (moved.current) void navigate(scopedPath('/stores', scope));
+              const directory =
+                session.kind === 'demo' ? '/sample/stores' : '/app/stores';
+              moved.current = pathname !== directory;
+              if (moved.current) void navigate(scopedPath(directory, scope));
             }}
           >
             Store directory
@@ -191,6 +194,15 @@ function UserMenu({
           </Menu.Item>
           {session.kind === 'authenticated' && (
             <>
+              <Menu.Item
+                className={styles.menuItem}
+                onSelect={() => {
+                  moved.current = pathname !== '/app/settings';
+                  if (moved.current) void navigate('/app/settings');
+                }}
+              >
+                Settings
+              </Menu.Item>
               <Menu.Separator className={styles.menuSeparator} />
               <Menu.Item
                 className={styles.menuItem}
@@ -238,7 +250,9 @@ function WorkspaceLayout() {
   const previousPath = useRef(pathname);
   const main = useRef<HTMLElement>(null);
   const sidebar = useRef<HTMLElement>(null);
-  const currentPath = pathname.replace(/\/+$/, '') || '/';
+  const currentPath =
+    pathname.replace(/^\/(?:app|sample)(?=\/|$)/, '').replace(/\/+$/, '') ||
+    '/';
   const liveOverview = session.kind === 'authenticated' && currentPath === '/';
   const storeRoute =
     currentPath === '/stores' || currentPath.startsWith('/stores/');
@@ -256,6 +270,7 @@ function WorkspaceLayout() {
   const orderDetails = currentPath.startsWith('/orders/') && !createOrder;
   const livePage = session.kind === 'authenticated';
   const showHeaderStorePicker =
+    currentPath !== '/settings' &&
     !liveStores &&
     !liveProducts &&
     !movementHistory &&
@@ -282,16 +297,19 @@ function WorkspaceLayout() {
     ? storeName(scope)
     : (selectedStore?.name ??
       (selectedId === 'all' ? unscopedLabel : 'Unavailable store'));
-  const pageTitle = createOrder
-    ? 'Create order'
-    : orderDetails
-      ? 'Order details'
-      : movementHistory
-        ? 'Inventory Movement History'
-        : storeRoute && currentPath !== '/stores'
-          ? 'Store details'
-          : (navigation.find((item) => item.path === currentPath)?.label ??
-            'Page not found');
+  const pageTitle =
+    currentPath === '/settings'
+      ? 'Settings'
+      : createOrder
+        ? 'Create order'
+        : orderDetails
+          ? 'Order details'
+          : movementHistory
+            ? 'Inventory Movement History'
+            : storeRoute && currentPath !== '/stores'
+              ? 'Store details'
+              : (navigation.find((item) => item.path === currentPath)?.label ??
+                'Page not found');
 
   useEffect(() => {
     document.title = `${pageTitle} | RetailFlow`;

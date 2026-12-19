@@ -207,7 +207,7 @@ function LiveHistory({ account }: { account: Account }) {
       >
         <Link
           className={pageStyles.link}
-          to={scopedPath('/inventory', store?.id ?? 'all')}
+          to={scopedPath('/app/inventory', store?.id ?? 'all')}
         >
           Back to Inventory
         </Link>
