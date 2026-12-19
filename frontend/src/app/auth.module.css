@@ -1,5 +1,5 @@
 .page {
-  min-height: 100dvh;
+  min-height: calc(100dvh - 10rem);
   display: grid;
   align-items: center;
   justify-items: center;

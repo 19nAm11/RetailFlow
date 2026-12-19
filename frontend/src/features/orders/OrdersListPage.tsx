@@ -139,7 +139,7 @@ export function OrdersListPage({ account }: { account: Account }) {
         {writableStores && (
           <Link
             className={pageStyles.link}
-            to={scopedPath('/orders/new', initialStore)}
+            to={scopedPath('/app/orders/new', initialStore)}
           >
             Create order
           </Link>

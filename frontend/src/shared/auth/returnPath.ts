@@ -1,16 +1,5 @@
-import { isResourceId } from '@/shared/api/resourceId';
+import { workspacePath } from './paths';
 
-const workspacePaths = new Set([
-  '/',
-  '/overview',
-  '/stores',
-  '/products',
-  '/inventory',
-  '/inventory/movements',
-  '/orders',
-  '/orders/new',
-  '/analytics',
-]);
 const protocolParams = [
   'code',
   'state',
@@ -38,29 +27,20 @@ export function safeReturnPath(value: unknown) {
       return code <= 32 || code === 127;
     })
   )
-    return '/';
+    return '/app';
   const url = URL.parse(value, 'https://retailflow.invalid');
-  if (!url || url.origin !== 'https://retailflow.invalid') return '/';
-  const path = url.pathname.replace(/\/+$/, '') || '/';
-  if (
-    !workspacePaths.has(path) &&
-    !(
-      (path.startsWith('/stores/') &&
-        isResourceId(path.slice('/stores/'.length))) ||
-      (path.startsWith('/orders/') &&
-        isResourceId(path.slice('/orders/'.length)))
-    )
-  )
-    return '/';
+  if (!url || url.origin !== 'https://retailflow.invalid') return '/app';
+  const path = workspacePath(url.pathname);
+  if (!path) return '/app';
   for (const param of protocolParams) url.searchParams.delete(param);
   const hash = /^#[a-z][\w-]*$/i.test(url.hash) ? url.hash : '';
-  return `${url.pathname}${url.search}${hash}`;
+  return `${path}${url.search}${hash}`;
 }
 
 export function signInPath(value: unknown, expired = false) {
   const returnTo = safeReturnPath(value);
   const params = new URLSearchParams();
-  if (returnTo !== '/') params.set('returnTo', returnTo);
+  if (returnTo !== '/app') params.set('returnTo', returnTo);
   if (expired) params.set('reason', 'session-expired');
-  return params.size ? `/sign-in?${params}` : '/sign-in';
+  return params.size ? `/login?${params}` : '/login';
 }

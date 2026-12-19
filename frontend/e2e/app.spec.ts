@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('renders the RetailFlow shell without backend services', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto('/sample');
 
   await expect(page).toHaveTitle('Overview | RetailFlow');
   await expect(
@@ -15,12 +15,12 @@ test('renders each page on direct load with the correct navigation state', async
   page,
 }) => {
   const routes = [
-    ['/', 'Overview', 'Dashboard overview'],
-    ['/stores', 'Stores', 'Stores'],
-    ['/products', 'Products', 'Products'],
-    ['/inventory', 'Inventory', 'Inventory'],
-    ['/orders', 'Orders', 'Orders'],
-    ['/analytics', 'Analytics', 'Analytics'],
+    ['/sample', 'Overview', 'Dashboard overview'],
+    ['/sample/stores', 'Stores', 'Stores'],
+    ['/sample/products', 'Products', 'Products'],
+    ['/sample/inventory', 'Inventory', 'Inventory'],
+    ['/sample/orders', 'Orders', 'Orders'],
+    ['/sample/analytics', 'Analytics', 'Analytics'],
   ] as const;
   for (const [path, link, heading] of routes) {
     await page.goto(path);
@@ -43,7 +43,7 @@ test('renders each page on direct load with the correct navigation state', async
 test('preserves the current store across navigation and scopes page data', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto('/sample');
   const store = page.getByRole('combobox', { name: 'Current store' });
   await store.focus();
   await store.selectOption('brooklyn-central');
@@ -88,7 +88,7 @@ test('preserves the current store across navigation and scopes page data', async
 test('supports the skip link and keyboard interaction with the user menu', async ({
   page,
 }) => {
-  await page.goto('/orders?store=queens-north');
+  await page.goto('/sample/orders?store=queens-north');
   await expect(
     page.getByRole('heading', { name: 'Orders', level: 1 }),
   ).toBeVisible();
@@ -126,7 +126,7 @@ test('supports the skip link and keyboard interaction with the user menu', async
 });
 
 test('filters, clears and exports the visible orders', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/sample');
   const table = page.getByRole('table', { name: 'Recent orders' });
   await expect(table.getByRole('row')).toHaveCount(7);
   await page.getByLabel('Reporting period').selectOption('week');
@@ -164,7 +164,7 @@ test('filters, clears and exports the visible orders', async ({ page }) => {
 for (const width of [1440, 768, 375]) {
   test(`fits the viewport at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
+    await page.goto('/sample');
     await expect(
       page.getByRole('heading', { name: 'Dashboard overview' }),
     ).toBeVisible();
@@ -206,7 +206,7 @@ test('returns focus to the desktop navigation when resizing an open drawer', asy
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 900 });
-  await page.goto('/products');
+  await page.goto('/sample/products');
   await page.getByRole('button', { name: 'Open navigation' }).click();
   const drawer = page.getByRole('dialog', { name: 'RetailFlow navigation' });
   await expect(drawer).toBeVisible();

@@ -38,7 +38,7 @@ function AuthCard({
     heading.current?.focus();
   }, [title]);
   return (
-    <main className={styles.page}>
+    <main id="main-content" tabIndex={-1} className={styles.page}>
       <section className={styles.card} aria-labelledby="auth-title">
         <div className={styles.brand}>
           <span>
@@ -65,13 +65,17 @@ function ConfigurationRequired() {
   );
 }
 
+export function RequireSample() {
+  const session = useSession();
+  return session.kind === 'demo' ? <Outlet /> : <Navigate to="/" replace />;
+}
+
 export function RequireSession() {
   const session = useSession();
   const { pathname, search, hash } = useLocation();
   const returnTo = `${pathname}${search}${hash}`;
-  if (session.kind === 'authenticated' || session.kind === 'demo')
-    return <Outlet />;
-  if (session.kind === 'unconfigured') return <ConfigurationRequired />;
+  if (session.kind === 'authenticated') return <Outlet />;
+
   if (session.kind === 'signing-out' || session.kind === 'logout-error')
     return <Navigate to="/signed-out" replace />;
   if (session.kind === 'checking')
@@ -118,13 +122,13 @@ export function SignInPage() {
   const online = useOnlineStatus();
   if (
     session.kind === 'authenticated' ||
-    session.kind === 'demo' ||
     session.kind === 'forbidden' ||
     session.kind === 'unavailable' ||
     session.kind === 'checking'
   )
     return <Navigate to={returnTo} replace />;
-  if (session.kind === 'unconfigured') return <ConfigurationRequired />;
+  if (session.kind === 'unconfigured' || session.kind === 'demo')
+    return <ConfigurationRequired />;
   if (session.kind === 'signing-out')
     return <Navigate to="/signed-out" replace />;
   const expired =
@@ -189,7 +193,7 @@ export function AuthCallback() {
         title="Sign-in didn’t complete"
         description="The sign-in response was cancelled, expired, or invalid. Start a new sign-in to continue."
       >
-        <Link className={styles.link} to="/sign-in" replace>
+        <Link className={styles.link} to="/login" replace>
           Back to sign in
         </Link>
       </AuthCard>
@@ -210,7 +214,7 @@ export function SignedOutPage() {
     if (search || hash)
       window.history.replaceState(window.history.state, '', '/signed-out');
   }, [search, hash]);
-  if (session.kind === 'authenticated') return <Navigate to="/" replace />;
+  if (session.kind === 'authenticated') return <Navigate to="/app" replace />;
   if (session.kind === 'signing-out')
     return (
       <AuthCard
@@ -227,7 +231,7 @@ export function SignedOutPage() {
           : 'Your RetailFlow session has ended.'
       }
     >
-      <Link className={styles.link} to="/sign-in" replace>
+      <Link className={styles.link} to="/login" replace>
         Sign in again
       </Link>
     </AuthCard>

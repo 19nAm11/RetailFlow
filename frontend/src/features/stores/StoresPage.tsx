@@ -50,7 +50,7 @@ function SampleStoresPage() {
                 <td>
                   <Link
                     className={styles.link}
-                    to={scopedPath('/inventory', store.id)}
+                    to={scopedPath('/sample/inventory', store.id)}
                     aria-label={`View inventory for ${store.name}`}
                   >
                     View inventory
@@ -128,7 +128,7 @@ function LiveStoresPage({ canManage }: { canManage: boolean }) {
         {canManage && !denied && (
           <StoreEditor
             onSaved={(store) => {
-              void navigate(`/stores/${store.id}${suffix}`);
+              void navigate(`/app/stores/${store.id}${suffix}`);
             }}
           />
         )}
@@ -221,7 +221,7 @@ function LiveStoresPage({ canManage }: { canManage: boolean }) {
                     <th scope="row">
                       <Link
                         className={styles.link}
-                        to={`/stores/${store.id}${suffix}`}
+                        to={`/app/stores/${store.id}${suffix}`}
                       >
                         {store.name}
                       </Link>
@@ -240,7 +240,7 @@ function LiveStoresPage({ canManage }: { canManage: boolean }) {
                     <td data-align="end">
                       <Link
                         className={directoryStyles.detailsLink}
-                        to={`/stores/${store.id}${suffix}`}
+                        to={`/app/stores/${store.id}${suffix}`}
                         aria-label={`View details for ${store.name}`}
                       >
                         Details <ChevronRight size={16} aria-hidden="true" />

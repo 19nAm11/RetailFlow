@@ -99,7 +99,7 @@ export function OrderResults({
                     className={pageStyles.link}
                     title={order.id}
                     aria-label={`View order ${order.id}`}
-                    to={{ pathname: `/orders/${order.id}`, search }}
+                    to={{ pathname: `/app/orders/${order.id}`, search }}
                   >
                     #{order.id.slice(0, 8)}
                   </Link>

@@ -97,7 +97,10 @@ export function OrderDetailsPage() {
             : 'Review the recorded order and item prices.'
         }
       >
-        <Link className={pageStyles.link} to={{ pathname: '/orders', search }}>
+        <Link
+          className={pageStyles.link}
+          to={{ pathname: '/app/orders', search }}
+        >
           Back to Orders
         </Link>
       </PageHeading>

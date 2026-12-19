@@ -64,7 +64,7 @@ export function RecentAdjustmentMovements({
       )}
       <Link
         className={pageStyles.link}
-        to={`/inventory/movements?${new URLSearchParams({ store: storeId, product: productId })}`}
+        to={`/app/inventory/movements?${new URLSearchParams({ store: storeId, product: productId })}`}
       >
         Open full movement history
       </Link>
