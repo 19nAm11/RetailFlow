@@ -1,5 +1,7 @@
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -25,21 +27,48 @@ public sealed class ConfigurationStartupTests
     [InlineData("Authentication:Audience", " ")]
     [InlineData("Operations:ReservationLifetimeMinutes", "0")]
     [InlineData("Operations:ReservationLifetimeMinutes", "invalid-synthetic-number")]
-    public void ApiHostRejectsInvalidConfigurationAtStartup(string key, string? value)
+    public async Task ApiHostRejectsInvalidConfigurationAtStartup(string key, string? value)
     {
+        // A failing entry point can dispose its services before WebApplicationFactory
+        // observes the startup exception. Own the host until the assertion completes.
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
+        builder.WebHost.UseTestServer();
+        builder.Configuration.Sources.Clear();
+        builder.Configuration.AddInMemoryCollection(CreateSettings(key, value));
+        builder.Services.AddRetailFlowApiOptions(builder.Configuration);
+        await using var host = builder.Build();
+
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+
+        Assert.Contains(key, exception.Message);
+        Assert.DoesNotContain("invalid-synthetic-", exception.ToString());
+    }
+
+    [Fact]
+    public void ApiEntryPointLoadsRequiredOptionsBeforeTheFirstRequest()
+    {
+        // Exercise the real Program with valid settings to catch missing startup wiring.
+        var loaded = new HashSet<Type>();
         using var factory = new WebApplicationFactory<Program>();
         using var configuredFactory = factory.WithWebHostBuilder(builder => builder
             .UseEnvironment("Testing")
             .ConfigureAppConfiguration((_, configuration) =>
             {
                 configuration.Sources.Clear();
-                configuration.AddInMemoryCollection(CreateSettings(key, value));
+                configuration.AddInMemoryCollection(CreateSettings("Authentication:Audience", "retailflow-test"));
+            })
+            .ConfigureTestServices(services =>
+            {
+                services.PostConfigure<DatabaseOptions>(_ => loaded.Add(typeof(DatabaseOptions)));
+                services.PostConfigure<AuthenticationOptions>(_ => loaded.Add(typeof(AuthenticationOptions)));
+                services.PostConfigure<OperationalOptions>(_ => loaded.Add(typeof(OperationalOptions)));
             }));
 
-        var exception = Assert.Throws<OptionsValidationException>(() => configuredFactory.CreateClient());
+        using var client = configuredFactory.CreateClient();
 
-        Assert.Contains(key, exception.Message);
-        Assert.DoesNotContain("invalid-synthetic-", exception.ToString());
+        Assert.Contains(typeof(DatabaseOptions), loaded);
+        Assert.Contains(typeof(AuthenticationOptions), loaded);
+        Assert.Contains(typeof(OperationalOptions), loaded);
     }
 
     [Theory]
