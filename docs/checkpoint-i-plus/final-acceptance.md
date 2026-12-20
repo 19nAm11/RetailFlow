@@ -1,6 +1,6 @@
 # RetailFlow Checkpoint I+ acceptance
 
-**PASS for local Checkpoint I+.** All required local gates passed. See [project status](../PROJECT_STATUS.md) for the separate source publication record.
+**PASS for local Checkpoint I+.** All required local gates passed. The [GitHub publication report](github-publication-report.md) verifies the source merge at `a78626d` and records CI separately from these local checks.
 
 Review date 2026-12-20. Scope is the local working tree based on `main` at `5c8671f`, including the public website, demo and enrollment work submitted for publication. This review compares the implementation with its tests and runtime results. Local execution does not establish the state of a remote deployment.
 
