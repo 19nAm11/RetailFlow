@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using RetailFlow.Application.Access;
@@ -11,12 +12,17 @@ public sealed record StoreGrant(Guid UserId, Guid StoreId, string Role, DateTime
 public sealed record StoreMembershipAccess(Guid UserId, Guid StoreId, string Role, DateTime GrantedAt, StorePermissions[] Permissions);
 
 public sealed record AccountProfile(Guid Id, DateTime CreatedAt, bool IsAdmin, StorePermissions[] GlobalStorePermissions,
-    StoreMembershipAccess[] Memberships);
+    StoreMembershipAccess[] Memberships)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? EmailVerified { get; init; }
+}
 
 public sealed record AdminUserDetails(Guid Id, bool IsAdmin, DateTime CreatedAt, DateTime? DisabledAt, string IdentityIssuer,
     string IdentitySubject, IReadOnlyList<StoreGrant> Memberships);
 
-public sealed record AdminUserSummary(Guid Id, bool IsAdmin, DateTime CreatedAt, DateTime? DisabledAt);
+public sealed record AdminUserSummary(Guid Id, bool IsAdmin, DateTime CreatedAt, DateTime? DisabledAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PendingApproval = false);
 
 public sealed record AdminUserPosition(DateTime CreatedAt, Guid Id);
 
@@ -32,11 +38,50 @@ public sealed record MembershipChange(MembershipChangeStatus Status, StoreGrant?
 
 public sealed class ApplicationUserDirectory(RetailFlowDbContext db, DbContextOptions<RetailFlowDbContext> options)
 {
+    public Task<bool> IsDisabledAsync(string issuer, string subject, CancellationToken ct) =>
+        db.UserAccounts.AnyAsync(user => user.IdentityIssuer == issuer && user.IdentitySubject == subject &&
+            user.DisabledAt != null, ct);
+
+    public async Task<bool> AcceptInvitationAsync(string issuer, string subject, CancellationToken ct)
+    {
+        // Only the validated issuer and subject identify this user. Never merge by email.
+        var existing = db.UserAccounts.AsNoTracking()
+            .Where(u => u.IdentityIssuer == issuer && u.IdentitySubject == subject)
+            .Select(u => (bool?)(u.DisabledAt == null && db.PendingAccess.Any(p => p.UserId == u.Id)));
+        if (await existing.SingleOrDefaultAsync(ct) is bool pending)
+        {
+            return pending;
+        }
+
+        var user = new UserAccount
+        {
+            Id = Guid.NewGuid(),
+            IdentityIssuer = issuer,
+            IdentitySubject = subject,
+            CreatedAt = DateTime.UtcNow
+        };
+        db.UserAccounts.Add(user);
+        db.PendingAccess.Add(new PendingAccess { UserId = user.Id });
+        db.AccessAudit.Add(Audit(user.Id, user.Id, "user.accept-invite", user.CreatedAt));
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+        { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "uq_users_identity" })
+        {
+            // A parallel request won. Re-read the committed state without granting access.
+            db.ChangeTracker.Clear();
+            return await existing.SingleOrDefaultAsync(ct) == true;
+        }
+    }
+
     public async Task<AccountProfile?> GetProfileAsync(Guid userId, bool adminMfaSatisfied,
         CancellationToken cancellationToken)
     {
         var account = await db.UserAccounts.AsNoTracking()
-            .Where(user => user.Id == userId && user.DisabledAt == null)
+            .Where(user => user.Id == userId && user.DisabledAt == null && !db.PendingAccess.Any(pending => pending.UserId == user.Id))
             .Select(user => new
             {
                 user.Id,
@@ -88,7 +133,8 @@ public sealed class ApplicationUserDirectory(RetailFlowDbContext db, DbContextOp
 
         var ordered = descending ? users.OrderByDescending(user => user.CreatedAt).ThenByDescending(user => user.Id)
             : users.OrderBy(user => user.CreatedAt).ThenBy(user => user.Id);
-        return ordered.Take(limit + 1).Select(user => new AdminUserSummary(user.Id, user.IsAdmin, user.CreatedAt, user.DisabledAt))
+        return ordered.Take(limit + 1).Select(user => new AdminUserSummary(user.Id, user.IsAdmin, user.CreatedAt, user.DisabledAt,
+            db.PendingAccess.Any(pending => pending.UserId == user.Id)))
             .ToListAsync(cancellationToken);
     }
 
@@ -164,6 +210,11 @@ public sealed class ApplicationUserDirectory(RetailFlowDbContext db, DbContextOp
                 outcome = new MembershipChange(MembershipChangeStatus.Existing, ToGrant(grant));
             }
 
+            if (role is not null && await attempt.PendingAccess.FindAsync([userId], token) is { } pending)
+            {
+                attempt.PendingAccess.Remove(pending);
+                attempt.AccessAudit.Add(Audit(actorId, userId, "user.approve", timestamp, storeId));
+            }
             attempt.AccessAudit.Add(Audit(actorId, userId, action, timestamp, storeId,
                 JsonSerializer.Serialize(new { previousRole, role }), auditId));
             await attempt.SaveChangesAsync(token);

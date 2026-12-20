@@ -2,8 +2,10 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Setup', 'Api', 'Worker', 'Web')]
-    [string]$Action
+    [ValidateSet('Setup', 'Api', 'Worker', 'Web', 'Invite')]
+    [string]$Action,
+    [ValidatePattern('^invite-[a-z0-9]{3,24}$')]
+    [string]$Username
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,6 +24,10 @@ $compose = @(
 
 if ($Action -eq 'Setup') {
     $tlsDirectory = New-Item -ItemType Directory -Force (Join-Path $stateDirectory 'tls')
+    $mailLogin = Join-Path $stateDirectory 'mailpit-auth'
+    if (-not (Test-Path -LiteralPath $mailLogin)) {
+        Set-Content -LiteralPath $mailLogin -Encoding ascii -Value "local:$([guid]::NewGuid().ToString('N'))"
+    }
     if (-not (Test-Path -LiteralPath $settingsFile)) {
         Set-Content -LiteralPath $settingsFile -Encoding ascii -Value @(
             "POSTGRES_DB=$database"
@@ -59,10 +65,16 @@ $env:DOTNET_ENVIRONMENT = 'Development'
 $env:Database__ConnectionString = "Host=127.0.0.1;Port=15432;Database=$database;Username=retailflow;Password=$($settings.POSTGRES_PASSWORD)"
 $env:Authentication__Authority = $issuer
 $env:Authentication__Audience = 'retailflow-api-local'
+$env:Authentication__InvitationClientId = 'retailflow-web-local'
 $env:Authentication__AdminMfaTimestampClaim = ''
 $env:Authentication__AdminMfaAcr = 'urn:retailflow:acr:mfa'
 
 switch ($Action) {
+    'Invite' {
+        if (-not $Username) { throw 'Provide -Username invite- followed by 3 to 24 letters or digits.' }
+        & "$PSScriptRoot/local-invitations.ps1" -Username $Username
+        return
+    }
     'Api' {
         dotnet run --project src/RetailFlow.Api/RetailFlow.Api.csproj --no-launch-profile -- --urls http://127.0.0.1:5080
         return
@@ -86,7 +98,7 @@ foreach ($name in @('POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PORT', 'POSTGRES_P
         'RABBITMQ_AMQP_PORT', 'RABBITMQ_MANAGEMENT_PORT')) {
     Remove-Item "Env:$name" -ErrorAction SilentlyContinue
 }
-docker @compose --profile dev up -d --wait --wait-timeout 120 postgres keycloak rabbitmq
+docker @compose --profile dev up -d --wait --wait-timeout 120 postgres keycloak rabbitmq mailpit
 
 $metadata = $null
 for ($attempt = 0; $attempt -lt 45; $attempt++) {
@@ -101,8 +113,9 @@ if ($metadata.issuer -cne $issuer -or 'S256' -notin $metadata.code_challenge_met
     throw "Expected trusted Keycloak discovery and PKCE S256 at $issuer."
 }
 
+& "$PSScriptRoot/local-invitations.ps1"
 dotnet tool restore
-dotnet ef database update --context RetailFlowDbContext --project src/RetailFlow.Infrastructure --startup-project src/RetailFlow.Api -- --environment Development
+dotnet ef database update --configuration Release --context RetailFlowDbContext --project src/RetailFlow.Infrastructure --startup-project src/RetailFlow.Api -- --environment Development
 
 $sqlCommand = 'export PGPASSWORD="$POSTGRES_PASSWORD"; exec psql -X -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"'
 $fixtureMarker = "COMMENT ON DATABASE $database IS 'RetailFlow disposable development access v1'"
@@ -122,7 +135,7 @@ $loginFile = Join-Path $stateDirectory 'manager-login.txt'
 if (-not (Test-Path -LiteralPath $loginFile)) {
     # The built-in master-realm CLI is used only here to set one local user's password.
     # The RetailFlow SPA remains a public Authorization Code + PKCE client.
-    $admin = Invoke-RestMethod 'https://localhost:8443/realms/master/protocol/openid-connect/token' -Method Post -Body @{
+    $admin = Invoke-RestMethod 'https://localhost:8443/realms/master/protocol/openid-connect/token' -Method Post -MaximumRedirection 0 -Body @{
         client_id = 'admin-cli'
         grant_type = 'password'
         username = 'retailflow-bootstrap'

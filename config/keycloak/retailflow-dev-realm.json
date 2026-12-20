@@ -5,7 +5,20 @@
   "sslRequired": "all",
   "registrationAllowed": false,
   "loginWithEmailAllowed": false,
-  "resetPasswordAllowed": false,
+  "resetPasswordAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "editUsernameAllowed": false,
+  "actionTokenGeneratedByAdminLifespan": 1800,
+  "actionTokenGeneratedByUserLifespan": 600,
+  "smtpServer": {
+    "host": "mailpit",
+    "port": "1025",
+    "from": "noreply@retailflow.invalid",
+    "auth": "false",
+    "ssl": "false",
+    "starttls": "false"
+  },
+  "groups": [{ "name": "retailflow-invited" }],
   "bruteForceProtected": true,
   "accessTokenLifespan": 300,
   "clients": [
@@ -24,9 +37,21 @@
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "https://localhost:5173/signed-out"
       },
-      "defaultClientScopes": ["basic", "profile", "web-origins"],
+      "defaultClientScopes": ["basic", "profile", "email", "web-origins"],
       "optionalClientScopes": [],
       "protocolMappers": [
+        {
+          "name": "RetailFlow invitations",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "full.path": "true",
+            "claim.name": "retailflow_groups",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        },
         {
           "name": "RetailFlow API audience",
           "protocol": "openid-connect",

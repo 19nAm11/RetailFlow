@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using RetailFlow.Api.Authentication;
@@ -16,6 +17,11 @@ internal static class UserEndpoints
 
     public static void MapRetailFlowUsers(this WebApplication app)
     {
+        app.MapPost("/api/v1/users/onboarding", OnboardAsync).WithTags("Users")
+            .RequireAuthorization(AccessPolicies.ExternalIdentity)
+            .RequireRateLimiting("InvitationAcceptance").Produces(StatusCodes.Status429TooManyRequests)
+            .Produces<OnboardingResult>().ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized).ProducesProblem(StatusCodes.Status403Forbidden);
         app.MapGet("/api/v1/users/me", GetMeAsync).WithTags("Users").RequireAuthorization(AccessPolicies.Authenticated)
             .Produces<AccountProfile>().ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden);
@@ -53,7 +59,51 @@ internal static class UserEndpoints
         var profile = await directory.GetProfileAsync(ApplicationAuthorization.GetActorId(http),
             ApplicationAuthorization.HasMfa(http.User, options.Value), cancellationToken);
 
-        return profile is null ? TypedResults.Forbid() : TypedResults.Ok(profile);
+        return profile is null ? TypedResults.Forbid() : TypedResults.Ok(profile with { EmailVerified = Verification(http.User) });
+    }
+
+    private sealed record OnboardingResult(string Status);
+
+    private static bool? Verification(ClaimsPrincipal principal)
+    {
+        var claim = principal.FindFirst("email_verified");
+        return claim?.ValueType == ClaimValueTypes.Boolean && bool.TryParse(claim.Value, out var verified) ? verified : null;
+    }
+
+    private static async Task<IResult> OnboardAsync(HttpContext http, ApplicationUserDirectory directory,
+        IOptions<AuthenticationOptions> options, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (http.Request.Query.Count != 0)
+        {
+            return TypedResults.BadRequest();
+        }
+
+        var principal = http.User;
+        var issuer = principal.FindFirstValue("iss");
+        var subject = principal.FindFirstValue("sub");
+        var client = options.Value.InvitationClientId;
+        if (string.IsNullOrWhiteSpace(client) || principal.FindFirstValue("azp") != client ||
+            principal.FindFirstValue("typ") != "Bearer" || issuer != options.Value.Authority ||
+            !UserAccount.IsValidIssuer(issuer) || !UserAccount.IsValidSubject(subject) ||
+            !principal.HasClaim("retailflow_groups", "/retailflow-invited"))
+        {
+            return TypedResults.Forbid();
+        }
+
+        var verified = Verification(principal) == true && !string.IsNullOrWhiteSpace(principal.FindFirstValue("email"));
+        var complete = !string.IsNullOrWhiteSpace(principal.FindFirstValue("given_name")) &&
+            !string.IsNullOrWhiteSpace(principal.FindFirstValue("family_name"));
+        if (!verified || !complete)
+        {
+            return await directory.IsDisabledAsync(issuer!, subject!, ct)
+                ? TypedResults.Forbid()
+                : TypedResults.Ok(new OnboardingResult(verified ? "completeProfile" : "verifyEmail"));
+        }
+
+        return await directory.AcceptInvitationAsync(issuer!, subject!, ct)
+            ? TypedResults.Ok(new OnboardingResult("pending"))
+            : TypedResults.Forbid();
     }
 
     private static async Task<IResult> ProvisionAsync(ProvisionUserRequest request, HttpContext http,

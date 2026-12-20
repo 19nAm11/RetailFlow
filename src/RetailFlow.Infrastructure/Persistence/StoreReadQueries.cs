@@ -64,6 +64,7 @@ public sealed class StoreReadQueries(RetailFlowDbContext db)
 
     private IQueryable<Store> VisibleStores(ApplicationAccess actor) => db.Stores.AsNoTracking()
         .Where(store => db.UserAccounts.Any(user => user.Id == actor.UserId && user.DisabledAt == null &&
+            !db.PendingAccess.Any(pending => pending.UserId == user.Id) &&
             ((actor.CanAdminister && user.IsAdmin) || (store.IsActive && db.StoreMemberships.Any(membership =>
                 membership.UserId == user.Id && membership.StoreId == store.Id && membership.RevokedAt == null)))));
 

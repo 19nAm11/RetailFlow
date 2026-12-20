@@ -39,8 +39,8 @@ public sealed class PostgreSqlSchemaTests(PostgreSqlTestDatabase database)
             Assert.Equal(new[]
             {
                 "__ef_migrations_history", "access_audit", "analytics_rebuild_runs", "idempotency_records", "inventory",
-                "inventory_movements", "order_analytics", "order_events", "order_items", "orders", "outbox_events", "processed_messages",
-                "products", "stock_reservations", "store_memberships", "stores", "users"
+                "inventory_movements", "order_analytics", "order_events", "order_items", "orders", "outbox_events",
+                "pending_user_access", "processed_messages", "products", "stock_reservations", "store_memberships", "stores", "users"
             }, await ReadSchemaTablesAsync(db, cancellationToken));
             Assert.Equal(configuredMigrations, await db.Database.GetAppliedMigrationsAsync(cancellationToken));
 

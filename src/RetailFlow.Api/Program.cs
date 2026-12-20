@@ -1,3 +1,4 @@
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.DataProtection;
 using RetailFlow.Api.Analytics;
 using RetailFlow.Api.Authentication;
@@ -36,6 +37,17 @@ builder.Services.AddSingleton<MovementHistoryCursor>();
 builder.Services.AddSingleton<AdminUserListCursor>();
 builder.AddRetailFlowHttp();
 builder.AddRetailFlowAuthentication();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("InvitationAcceptance", http =>
+        RateLimitPartition.GetFixedWindowLimiter(http.User.FindFirst("sub")!.Value, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 20,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+});
 builder.Services.AddRetailFlowHealth();
 if (builder.Environment.IsDevelopment())
 {
@@ -46,6 +58,7 @@ var app = builder.Build();
 app.UseRetailFlowHttp();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 app.MapRetailFlowHealth();
 app.MapRetailFlowUsers();
 app.MapRetailFlowStores();

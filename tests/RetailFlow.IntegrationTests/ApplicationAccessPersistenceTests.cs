@@ -20,6 +20,39 @@ public sealed class ApplicationAccessPersistenceTests(PostgreSqlTestDatabase dat
     private const StorePermissions AdminRead = StorePermissions.StoreRead | StorePermissions.InventoryAuditRead;
 
     [Fact]
+    public Task PendingAccessUpgradePreservesOldAccountsAndRejectsOrphans() =>
+        database.RunAsync(async (options, ct) =>
+        {
+            await using var db = new RetailFlowDbContext(options);
+            await db.Database.MigrateAsync("20261215100258_IndexConfirmedOrderSales", ct);
+            var existing = CreateUser("existing");
+            db.UserAccounts.Add(existing);
+            await db.SaveChangesAsync(ct);
+            await db.Database.MigrateAsync(ct);
+            Assert.Empty(await db.PendingAccess.ToListAsync(ct));
+            var access = await new ApplicationAccessResolver(db).ResolveAsync(Issuer, "existing", cancellationToken: ct);
+            Assert.Equal(existing.Id, access?.UserId);
+            db.PendingAccess.Add(new PendingAccess { UserId = Guid.NewGuid() });
+            var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(ct));
+            Assert.Equal("fk_pending_user_access_users", Assert.IsType<PostgresException>(error.InnerException).ConstraintName);
+        });
+
+    [Fact]
+    public Task DowngradeCannotDiscardPendingApproval() =>
+        database.RunAsync(async (options, ct) =>
+        {
+            await using var db = new RetailFlowDbContext(options);
+            await db.Database.MigrateAsync(ct);
+            var pending = CreateUser("pending");
+            db.AddRange(pending, new PendingAccess { UserId = pending.Id });
+            await db.SaveChangesAsync(ct);
+            var error = await Assert.ThrowsAsync<PostgresException>(() =>
+                db.Database.MigrateAsync("20261215100258_IndexConfirmedOrderSales", ct));
+            Assert.Equal(PostgresErrorCodes.RaiseException, error.SqlState);
+            Assert.Equal(pending.Id, (await db.PendingAccess.SingleAsync(ct)).UserId);
+        });
+
+    [Fact]
     public Task UpgradePreservesMembershipRelationshipsAndEnforcesOneGrantPerUserAndStore() =>
         database.RunAsync(async (options, cancellationToken) =>
         {

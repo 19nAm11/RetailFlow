@@ -42,6 +42,23 @@ public sealed partial class AccessPolicyTests(PostgreSqlTestDatabase database, I
     private static readonly DateTime CreatedAt = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     [Fact]
+    public Task AnonymousOrderAndInventoryWritesLeavePostgresUnchanged() => RunAsync(async (db, api, ct) =>
+    {
+        var store = MakeStore("SECURITY");
+        var product = new Product(Guid.NewGuid(), "SEC-01", "Security fixture", null, 1.25m, CreatedAt);
+        db.AddRange(store, product, new InventoryBalance(store.Id, product.Id, CreatedAt, onHand: 10));
+        await db.SaveChangesAsync(ct);
+        var cart = new { storeId = store.Id, items = new[] { new { productId = product.Id, quantity = 1 } } };
+        var receipt = new { storeId = store.Id, productId = product.Id, kind = "receipt", reason = "Delivery", quantityDelta = 5 };
+        using var order = await api.SendAsync(HttpMethod.Post, "/api/v1/orders", null, ct, cart, "anonymous-order");
+        using var adjustment = await api.SendAsync(HttpMethod.Post, "/api/v1/inventory/adjustments", null, ct, receipt);
+        Assert.Equal(HttpStatusCode.Unauthorized, order.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, adjustment.StatusCode);
+        var counts = await ReadAcceptanceCountsAsync(db, ct);
+        Assert.Equal(new AcceptanceCounts(10, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0), counts);
+    });
+
+    [Fact]
     public Task EveryRoleMatchesThePermissionMatrix() => RunAsync(async (db, api, ct) =>
     {
         var store = MakeStore("NORTH");

@@ -21,6 +21,7 @@ pwsh -NoProfile -File scripts/local-auth.ps1 Web
 | RetailFlow web app | [https://localhost:5173](https://localhost:5173/) |
 | RetailFlow API | [http://127.0.0.1:5080](http://127.0.0.1:5080/health/ready) |
 | Keycloak administration | [https://localhost:8443/admin/](https://localhost:8443/admin/) |
+| Mailpit development inbox | [http://127.0.0.1:8025](http://127.0.0.1:8025/) |
 | RetailFlow OIDC discovery | [retailflow-dev discovery](https://localhost:8443/realms/retailflow-dev/.well-known/openid-configuration) |
 | PostgreSQL and RabbitMQ | `127.0.0.1:15432` and `127.0.0.1:5672` |
 
@@ -29,6 +30,25 @@ Use the HTTPS web address above. It is the exact origin registered with Keycloak
 The root is public. Choose **Sign In**, or open the [protected workspace](https://localhost:5173/app) to sign in as `demo-manager`. Setup saves its generated password on line two of the ignored file `secrets/local-auth/manager-login.txt`. Select **Demo North** to browse the store’s catalog, inventory, orders, and analytics. The database contains the existing access fixtures and store records. Products, stock, and sales start empty.
 
 The manager can perform store-scoped operations. Store and product administration require a RetailFlow Admin with verified MFA. To exercise administration, sign in to the local Keycloak console as `retailflow-bootstrap` using the generated password in `secrets/local-auth/.env`. Set a unique password for `demo-admin` and configure and enroll the OTP flow before using the Admin account. Other imported test identities have no passwords until one is assigned in Keycloak. [Keycloak MFA setup](oidc-authentication.md#local-admin-mfa)
+
+## Invite a development user
+
+Run Setup and restart the API after upgrading. Setup enables the invitation client on this local API and applies the database migration. From the repository root, choose a fresh fictional username with the prefix `invite-` and 3 to 24 lowercase letters or digits.
+
+```powershell
+pwsh -NoProfile -File scripts/local-auth.ps1 Invite -Username invite-sample
+```
+
+1. Open [Mailpit](http://127.0.0.1:8025/). The ignored file `secrets/local-auth/mailpit-auth` contains its username and password separated by a colon. Treat access to this local inbox as privileged. No external email is sent.
+2. Follow the link sent to `invite-sample@retailflow.invalid` within 30 minutes. Confirm your email and complete your fictional profile and password at Keycloak. If delivery failed or the link expired, resend the required actions from the provider console. The script never overwrites an existing username.
+3. Return to [Get Started](https://localhost:5173/register), choose **Continue to sign in** and sign in with the username. Expect pending approval. Follow the [administrator approval procedure](checkpoint-i-plus/registration-design.md#enrollment-lifecycle) and choose **Check access**. To explore immediately with existing permissions, use the separate manager account above.
+
+For an automated live check, use a **different, unused** invite. The script consumes the email, sets and resets a generated password entirely at the provider and leaves a pending fictional account with no grants. It prints no passwords or action URLs.
+
+```powershell
+pwsh -NoProfile -File scripts/local-auth.ps1 Invite -Username invite-smoketest
+node --use-system-ca frontend/scripts/smoke-local-invitation.cjs invite-smoketest
+```
 
 ## Verify the running stack
 

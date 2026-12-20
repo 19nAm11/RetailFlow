@@ -21,7 +21,8 @@ public sealed class ApplicationAccessResolver(RetailFlowDbContext db)
         }
 
         var grants = await db.UserAccounts.AsNoTracking()
-            .Where(user => user.IdentityIssuer == issuer && user.IdentitySubject == subject && user.DisabledAt == null)
+            .Where(user => user.IdentityIssuer == issuer && user.IdentitySubject == subject && user.DisabledAt == null
+                && !db.PendingAccess.Any(pending => pending.UserId == user.Id))
             .Select(user => new
             {
                 user.Id,

@@ -32,6 +32,7 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
     private const string AdminAcr = "urn:retailflow:acr:mfa";
     private const string MfaTimestampClaim = "https://retailflow.invalid/claims/mfa_at";
     private const string Me = "/api/v1/users/me";
+    private const string Onboarding = "/api/v1/users/onboarding";
     private const string AdminUsers = "/api/v1/admin/users";
     private static readonly DateTime CreatedAt = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
@@ -173,7 +174,121 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
             .EnumerateArray().Select(permission => permission.GetString()));
     }, useMfaTimestamp: true);
 
-    private Task RunAsync(Func<RetailFlowDbContext, UserApi, CancellationToken, Task> test, bool useMfaTimestamp = false) =>
+    [Fact]
+    public Task InvitationAcceptanceIsOptIn() => RunAsync(async (db, api, ct) =>
+    {
+        using var response = await api.AcceptAsync("guest", ct);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(await db.UserAccounts.ToListAsync(ct));
+    });
+
+    [Fact]
+    public Task InvitationRejectsUntrustedOrIncompleteClaimsAndSubmittedPrivileges() => RunAsync(async (db, api, ct) =>
+    {
+        db.Add(User("disabled", admin: true, disabled: true));
+        await db.SaveChangesAsync(ct);
+        using var anonymous = await api.AcceptAsync(null, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using var disabled = await api.AcceptAsync("disabled", ct);
+        using var disabledUnverified = await api.AcceptAsync("disabled", ct, verified: false);
+        Assert.Equal(HttpStatusCode.Forbidden, disabledUnverified.StatusCode);
+        using var wrongClient = await api.AcceptAsync("guest", ct, clientId: "other");
+        using var wrongGroup = await api.AcceptAsync("guest", ct, group: "/retailflow-invited-other");
+        using var noInvite = await api.SendAsync(HttpMethod.Post, Onboarding, "guest", null, false, null, ct);
+        Assert.All(new[] { disabled, wrongClient, wrongGroup, noInvite }, r => Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode));
+        using var payload = await api.AcceptAsync("guest", ct, body: new { isAdmin = true, identitySubject = "other", memberships = new[] { "manager" } });
+        using var query = await api.AcceptAsync("guest", ct, query: "?role=admin");
+        Assert.Equal(HttpStatusCode.BadRequest, payload.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, query.StatusCode);
+        using var unverified = await api.AcceptAsync("guest", ct, verified: false);
+        using var stringValue = await api.AcceptAsync("guest", ct, verified: "true");
+        using var incomplete = await api.AcceptAsync("guest", ct, givenName: " ");
+        Assert.Contains("verifyEmail", await unverified.Content.ReadAsStringAsync(ct));
+        Assert.Contains("verifyEmail", await stringValue.Content.ReadAsStringAsync(ct));
+        Assert.Contains("completeProfile", await incomplete.Content.ReadAsStringAsync(ct));
+        Assert.Single(await db.UserAccounts.ToListAsync(ct));
+        Assert.Empty(await db.PendingAccess.ToListAsync(ct));
+        Assert.Empty(await db.AccessAudit.ToListAsync(ct));
+    }, invitations: true);
+
+    [Fact]
+    public Task RepeatedOnboardingAttemptsAreLimitedPerAuthenticatedSubject() => RunAsync(async (db, api, ct) =>
+    {
+        for (var count = 0; count < 20; count++)
+        {
+            using var response = await api.AcceptAsync("guest", ct, verified: false);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        using var limited = await api.AcceptAsync("guest", ct);
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        using var independent = await api.AcceptAsync("other", ct, verified: false);
+        Assert.Equal(HttpStatusCode.OK, independent.StatusCode);
+        Assert.Empty(await db.UserAccounts.ToListAsync(ct));
+    }, invitations: true);
+
+    [Fact]
+    public Task ConcurrentFirstLoginRequiresApprovalAndNeverSelfGrants() => RunAsync(async (db, api, ct) =>
+    {
+        var admin = User("admin", admin: true);
+        var store = MakeStore("NORTH");
+        var other = MakeStore("SOUTH");
+        db.AddRange(admin, store, other);
+        await db.SaveChangesAsync(ct);
+        var responses = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => api.AcceptAsync("guest", ct)));
+        foreach (var response in responses)
+        {
+            using (response)
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.True(response.Headers.CacheControl?.NoStore);
+                Assert.Contains("pending", await response.Content.ReadAsStringAsync(ct));
+            }
+        }
+        var guest = await db.UserAccounts.SingleAsync(row => row.IdentitySubject == "guest", ct);
+        Assert.False(guest.IsAdmin);
+        Assert.Equal(guest.Id, (await db.PendingAccess.SingleAsync(ct)).UserId);
+        Assert.Empty(await db.StoreMemberships.ToListAsync(ct));
+        Assert.Equal("user.accept-invite", (await db.AccessAudit.SingleAsync(ct)).Action);
+        using var pendingList = await api.GetAsync(AdminUsers, "admin", ct, mfa: true);
+        using var page = JsonDocument.Parse(await pendingList.Content.ReadAsStringAsync(ct));
+        var entry = page.RootElement.GetProperty("items").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetGuid() == guest.Id);
+        Assert.True(entry.GetProperty("pendingApproval").GetBoolean());
+        foreach (var path in new[] { Me, AdminUsers, "/api/v1/stores", $"/api/v1/stores/{store.Id}/inventory" })
+        {
+            using var denied = await api.GetAsync(path, "guest", ct, mfa: true);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        var link = $"{AdminUsers}/{guest.Id}/store-memberships/{store.Id}";
+        foreach (var actor in new[] { "guest", "admin" })
+        {
+            using var denied = await api.SendAsync(HttpMethod.Put, link, actor, new { role = "manager" }, actor == "guest", null, ct);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        using var grant = await api.SendAsync(HttpMethod.Put, link, "admin", new { role = "viewer" }, true, null, ct);
+        Assert.Equal(HttpStatusCode.Created, grant.StatusCode);
+        Assert.True(await db.AccessAudit.AnyAsync(row => row.Action == "user.approve" &&
+            row.ActorUserId == admin.Id && row.TargetUserId == guest.Id, ct));
+        Assert.Empty(await db.PendingAccess.ToListAsync(ct));
+        using var profile = await api.GetAsync(Me, "guest", ct, mfa: true);
+        Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+        using var json = JsonDocument.Parse(await profile.Content.ReadAsStringAsync(ct));
+        Assert.False(json.RootElement.GetProperty("isAdmin").GetBoolean());
+        Assert.Equal("viewer", Assert.Single(json.RootElement.GetProperty("memberships").EnumerateArray()).GetProperty("role").GetString());
+        using var outside = await api.GetAsync($"/api/v1/stores/{other.Id}", "guest", ct);
+        Assert.Equal(HttpStatusCode.Forbidden, outside.StatusCode);
+        using var replay = await api.AcceptAsync("guest", ct);
+        Assert.Equal(HttpStatusCode.Forbidden, replay.StatusCode);
+        using var revoke = await api.SendAsync(HttpMethod.Delete, link, "admin", null, true, null, ct);
+        Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
+        using var afterRevocation = await api.AcceptAsync("guest", ct);
+        Assert.Equal(HttpStatusCode.Forbidden, afterRevocation.StatusCode);
+        using var noStore = await api.GetAsync($"/api/v1/stores/{store.Id}", "guest", ct);
+        Assert.Equal(HttpStatusCode.Forbidden, noStore.StatusCode);
+        Assert.Empty(await db.PendingAccess.ToListAsync(ct));
+    }, invitations: true);
+
+    private Task RunAsync(Func<RetailFlowDbContext, UserApi, CancellationToken, Task> test, bool useMfaTimestamp = false, bool invitations = false) =>
         database.RunAsync(async (options, ct) =>
         {
             await using var db = new RetailFlowDbContext(options);
@@ -190,6 +305,7 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
                         ["Database:ConnectionString"] = db.Database.GetConnectionString(),
                         ["Authentication:Authority"] = Issuer,
                         ["Authentication:Audience"] = Audience,
+                        ["Authentication:InvitationClientId"] = invitations ? "test-web" : null,
                         ["Authentication:AdminMfaAcr"] = useMfaTimestamp ? null : AdminAcr,
                         ["Authentication:AdminMfaTimestampClaim"] = useMfaTimestamp ? MfaTimestampClaim : null
                     });
@@ -239,13 +355,31 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
         public Task<HttpResponseMessage> PostAsync(string subject, object body, CancellationToken ct, bool mfa = false) =>
             SendAsync(HttpMethod.Post, AdminUsers, subject, body, mfa, null, ct);
 
-        private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string? subject, object? body,
-            bool mfa, long? mfaTimestamp, CancellationToken ct)
+        public Task<HttpResponseMessage> AcceptAsync(string? subject, CancellationToken ct, string clientId = "test-web",
+            string group = "/retailflow-invited", object? verified = null, string givenName = "Sample", object? body = null, string query = "") =>
+            SendAsync(HttpMethod.Post, Onboarding + query, subject, body, true, null, ct, new()
+            {
+                ["azp"] = clientId,
+                ["typ"] = "Bearer",
+                ["email_verified"] = verified ?? true,
+                ["given_name"] = givenName,
+                ["family_name"] = "Guest",
+                ["retailflow_groups"] = new[] { group },
+                ["isAdmin"] = true,
+                ["memberships"] = "manager"
+            });
+
+        public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string? subject, object? body,
+            bool mfa, long? mfaTimestamp, CancellationToken ct, Dictionary<string, object>? extra = null)
         {
             using var request = new HttpRequestMessage(method, path);
             if (subject is not null)
             {
                 var claims = new Dictionary<string, object> { ["sub"] = subject, ["roles"] = "admin", ["email"] = "test@identity.invalid" };
+                foreach (var claim in extra ?? [])
+                {
+                    claims.Add(claim.Key, claim.Value);
+                }
                 if (mfa)
                 {
                     claims["acr"] = AdminAcr;
