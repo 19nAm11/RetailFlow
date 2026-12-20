@@ -9,6 +9,8 @@
     var(--canvas);
 }
 .card {
+  min-width: 0;
+  overflow-wrap: anywhere;
   width: min(100%, 27rem);
   padding: clamp(1.25rem, 6vw, 2rem);
   border: 1px solid var(--border);
@@ -52,6 +54,14 @@
   display: flex;
   gap: var(--space-3);
   flex-wrap: wrap;
+}
+.actions summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 650;
+}
+.actions details p {
+  margin-bottom: var(--space-3);
 }
 .link {
   color: var(--accent);

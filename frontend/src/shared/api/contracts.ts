@@ -109,7 +109,12 @@ const membership = object({
   permissions: list(permission),
 });
 
+export const onboarding = object({
+  status: oneOf('pending', 'verifyEmail', 'completeProfile'),
+});
 export const account = object({
+  emailVerified: (value: unknown) =>
+    value === undefined ? null : boolean(value),
   id: text,
   createdAt: text,
   isAdmin: boolean,

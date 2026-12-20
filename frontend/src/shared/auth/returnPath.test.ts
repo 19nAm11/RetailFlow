@@ -55,4 +55,11 @@ describe('authentication return paths', () => {
       ),
     ).toBe('/app/orders?store=queens-north');
   });
+  it('strips mixed-case and encoded authentication parameters from restored links', () => {
+    expect(
+      safeReturnPath(
+        '/app/orders?store=north&Access_Token=x&%43ode=y&STATE=z&ID_TOKEN=w',
+      ),
+    ).toBe('/app/orders?store=north');
+  });
 });

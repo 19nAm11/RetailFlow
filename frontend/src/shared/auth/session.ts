@@ -16,8 +16,12 @@ type SessionKind =
   | 'anonymous'
   | 'expired'
   | 'checking'
+  | 'pending'
+  | 'verifyEmail'
+  | 'completeProfile'
   | 'forbidden'
   | 'unavailable'
+  | 'rate-limited'
   | 'signing-out'
   | 'logout-error';
 type SessionState =
@@ -39,7 +43,12 @@ function publish(next: SessionState) {
 }
 
 try {
-  config = readOidcConfig(import.meta.env);
+  config = readOidcConfig({
+    VITE_OIDC_PROVIDER: import.meta.env.VITE_OIDC_PROVIDER,
+    VITE_OIDC_ISSUER: import.meta.env.VITE_OIDC_ISSUER,
+    VITE_OIDC_CLIENT_ID: import.meta.env.VITE_OIDC_CLIENT_ID,
+    VITE_OIDC_AUDIENCE: import.meta.env.VITE_OIDC_AUDIENCE,
+  });
   if (
     config &&
     window.isSecureContext &&
@@ -135,13 +144,20 @@ function requireHttpsEndpoint(value: string | undefined) {
   }
 }
 
-export async function beginSignIn(returnTo: unknown) {
+export function providerAccountUrl() {
+  return config?.provider === 'keycloak'
+    ? config.issuer.replace(/\/$/, '') + '/account/'
+    : null;
+}
+
+export async function beginSignIn(returnTo: unknown, recovery = false) {
   const { manager, config } = await verifyIssuer();
   requireHttpsEndpoint(
     await manager.metadataService.getAuthorizationEndpoint(),
   );
   requireHttpsEndpoint(await manager.metadataService.getTokenEndpoint());
   await manager.signinRedirect({
+    prompt: recovery ? 'login' : undefined,
     nonce: crypto.randomUUID(),
     state: { returnTo: safeReturnPath(returnTo) },
     extraQueryParams:
@@ -185,9 +201,27 @@ export async function checkAccount({ background = false } = {}) {
   accountCheck = check;
   if (!background) publish({ kind: 'checking' });
   try {
-    const { data: account } = await sessionApi.getAccount({
+    const options = {
       signal: AbortSignal.any([check.signal, AbortSignal.timeout(12000)]),
-    });
+    };
+    let account: Account;
+    try {
+      account = (await sessionApi.getAccount(options)).data;
+    } catch (error) {
+      // Never enroll on a background refresh, failed authentication or network error.
+      if (
+        background ||
+        check.signal.aborted ||
+        !(error instanceof ApiError) ||
+        error.status !== 403 ||
+        !accessToken()
+      )
+        throw error;
+      const { data } = await sessionApi.acceptInvitation(options);
+      if (!check.signal.aborted && accessToken())
+        publish({ kind: data.status });
+      return;
+    }
     if (!check.signal.aborted && accessToken()) {
       const name =
         typeof user.profile.name === 'string'
@@ -208,7 +242,9 @@ export async function checkAccount({ background = false } = {}) {
         kind:
           error instanceof ApiError && error.status === 403
             ? 'forbidden'
-            : 'unavailable',
+            : error instanceof ApiError && error.status === 429
+              ? 'rate-limited'
+              : 'unavailable',
       });
     }
   } finally {

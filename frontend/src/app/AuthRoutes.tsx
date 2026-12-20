@@ -14,6 +14,7 @@ import {
   beginSignIn,
   checkAccount,
   finishSignIn,
+  providerAccountUrl,
   signOut,
   useSession,
 } from '@/shared/auth/session';
@@ -61,7 +62,61 @@ function ConfigurationRequired() {
     <AuthCard
       title="Sign-in unavailable"
       description="RetailFlow’s identity provider is unavailable or hasn’t been configured. Contact your administrator."
-    />
+    >
+      <Link className={styles.link} to="/register">
+        Invitation instructions
+      </Link>
+      <Link className={styles.link} to="/">
+        Return home
+      </Link>
+    </AuthCard>
+  );
+}
+
+const welcome = {
+  pending: {
+    title: 'Welcome to RetailFlow',
+    description:
+      'Your email is verified and your profile is complete. Access is pending approval. Ask your RetailFlow administrator to assign your first store, then check access again.',
+  },
+  verifyEmail: {
+    title: 'Verify your email',
+    description:
+      'Follow the verification link from your identity provider. If the link expired, ask your administrator for a new invitation. Sign out and back in after verification.',
+  },
+  completeProfile: {
+    title: 'Complete your profile',
+    description:
+      'Add your first and last name with your identity provider. Then sign out and sign in again to refresh your profile.',
+  },
+  noStore: {
+    title: 'No store access',
+    description:
+      'You’re signed in, but you have no active store assignments. Contact your administrator to request access.',
+  },
+};
+
+function WelcomePage({ step }: { step: keyof typeof welcome }) {
+  const url = providerAccountUrl();
+  return (
+    <AuthCard {...welcome[step]}>
+      {url && (
+        <a
+          className={styles.link}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Manage profile at provider (new tab)
+        </a>
+      )}
+      {(step === 'noStore' || step === 'pending') && (
+        <Button variant="primary" onClick={() => void checkAccount()}>
+          Check access
+        </Button>
+      )}
+      <Button onClick={() => void signOut()}>Sign out</Button>
+    </AuthCard>
   );
 }
 
@@ -74,7 +129,17 @@ export function RequireSession() {
   const session = useSession();
   const { pathname, search, hash } = useLocation();
   const returnTo = `${pathname}${search}${hash}`;
-  if (session.kind === 'authenticated') return <Outlet />;
+  if (session.kind === 'authenticated') {
+    if (!session.account.isAdmin && !session.account.memberships.length)
+      return <WelcomePage step="noStore" />;
+    return <Outlet />;
+  }
+  if (
+    session.kind === 'verifyEmail' ||
+    session.kind === 'completeProfile' ||
+    session.kind === 'pending'
+  )
+    return <WelcomePage step={session.kind} />;
 
   if (session.kind === 'signing-out' || session.kind === 'logout-error')
     return <Navigate to="/signed-out" replace />;
@@ -91,15 +156,22 @@ export function RequireSession() {
         title="Access denied"
         description="Your identity is signed in, but this account doesn’t have access to RetailFlow. Contact an administrator."
       >
+        <Link className={styles.link} to="/register">
+          How to get an invitation
+        </Link>
         <Button onClick={() => void signOut()}>Sign out</Button>
       </AuthCard>
     );
   }
-  if (session.kind === 'unavailable') {
+  if (session.kind === 'unavailable' || session.kind === 'rate-limited') {
     return (
       <AuthCard
         title="Couldn’t verify access"
-        description="RetailFlow couldn’t load your account. Check your connection and try again."
+        description={
+          session.kind === 'rate-limited'
+            ? 'Too many access checks. Wait a minute before trying again.'
+            : 'RetailFlow couldn’t load your account. Check your connection and try again.'
+        }
       >
         <div className={styles.buttons}>
           <RetryButton onRetry={checkAccount} />
@@ -120,19 +192,23 @@ export function SignInPage() {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const online = useOnlineStatus();
-  if (
-    session.kind === 'authenticated' ||
-    session.kind === 'forbidden' ||
-    session.kind === 'unavailable' ||
-    session.kind === 'checking'
-  )
-    return <Navigate to={returnTo} replace />;
+  if (hasSession(session.kind)) return <Navigate to={returnTo} replace />;
   if (session.kind === 'unconfigured' || session.kind === 'demo')
     return <ConfigurationRequired />;
   if (session.kind === 'signing-out')
     return <Navigate to="/signed-out" replace />;
   const expired =
     session.kind === 'expired' || params.get('reason') === 'session-expired';
+  async function start(recovery = false) {
+    setFailed(false);
+    setPending(true);
+    try {
+      await beginSignIn(returnTo, recovery);
+    } catch {
+      setFailed(true);
+      setPending(false);
+    }
+  }
   return (
     <AuthCard
       title={expired ? 'Sign in again' : 'Sign in to RetailFlow'}
@@ -152,19 +228,24 @@ export function SignInPage() {
       <Button
         variant="primary"
         disabled={pending || !online}
-        onClick={async () => {
-          setFailed(false);
-          setPending(true);
-          try {
-            await beginSignIn(returnTo);
-          } catch {
-            setFailed(true);
-            setPending(false);
-          }
-        }}
+        onClick={() => void start()}
       >
         {pending ? 'Opening sign-in…' : 'Continue to sign in'}
       </Button>
+      {!online && <p role="status">You’re offline. Reconnect to sign in.</p>}
+      <details>
+        <summary>Forgot your password?</summary>
+        <p>
+          Choose “Forgot password?” on the provider sign-in screen. If recovery
+          is unavailable, contact your administrator.
+        </p>
+        <Button disabled={pending || !online} onClick={() => void start(true)}>
+          Open provider sign-in
+        </Button>
+      </details>
+      <Link className={styles.link} to="/register">
+        New to RetailFlow? Get started
+      </Link>
     </AuthCard>
   );
 }
@@ -206,6 +287,19 @@ export function AuthCallback() {
   );
 }
 
+function hasSession(kind: ReturnType<typeof useSession>['kind']) {
+  return [
+    'authenticated',
+    'checking',
+    'pending',
+    'verifyEmail',
+    'completeProfile',
+    'forbidden',
+    'unavailable',
+    'rate-limited',
+  ].includes(kind);
+}
+
 export function SignedOutPage() {
   const session = useSession();
   const { search, hash } = useLocation();
@@ -214,7 +308,7 @@ export function SignedOutPage() {
     if (search || hash)
       window.history.replaceState(window.history.state, '', '/signed-out');
   }, [search, hash]);
-  if (session.kind === 'authenticated') return <Navigate to="/app" replace />;
+  if (hasSession(session.kind)) return <Navigate to="/app" replace />;
   if (session.kind === 'signing-out')
     return (
       <AuthCard
@@ -233,6 +327,9 @@ export function SignedOutPage() {
     >
       <Link className={styles.link} to="/login" replace>
         Sign in again
+      </Link>
+      <Link className={styles.link} to="/" replace>
+        Return home
       </Link>
     </AuthCard>
   );

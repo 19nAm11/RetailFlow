@@ -66,6 +66,15 @@ export function createApiClient(options: ApiClientOptions) {
   return {
     getAccount: (options?: RequestOptions) =>
       request({ path: '/users/me', decode: contract.account }, options),
+    acceptInvitation: (options?: RequestOptions) =>
+      request(
+        {
+          path: '/users/onboarding',
+          method: 'POST',
+          decode: contract.onboarding,
+        },
+        options,
+      ),
     listStores: (query: StoreQuery = {}, options?: RequestOptions) =>
       request(
         { path: '/stores', query, decode: contract.page(contract.store) },

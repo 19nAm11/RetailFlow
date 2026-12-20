@@ -1,0 +1,29 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--space-5);
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.grid dl,
+.grid p {
+  margin-block: var(--space-4);
+  font-size: var(--text-sm);
+}
+.grid dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.grid dt,
+.grid p {
+  color: var(--muted);
+}
+.grid dd {
+  font-weight: 650;
+  text-transform: capitalize;
+  margin: 0;
+}

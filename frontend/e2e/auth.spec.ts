@@ -47,7 +47,7 @@ async function auditMobile(page: Page, width = 320) {
   }
 }
 
-function token(nonce: string) {
+function token(nonce: string, claimAdmin = false) {
   const iat = Math.floor(Date.now() / 1000);
   const payload = {
     iss: issuer,
@@ -57,6 +57,13 @@ function token(nonce: string) {
     exp: iat + 300,
     nonce,
     name: 'Casey Rivera',
+    ...(claimAdmin
+      ? {
+          roles: ['admin'],
+          isAdmin: true,
+          memberships: [{ storeId: northId, role: 'manager' }],
+        }
+      : {}),
     sid: 'fixture-provider-session',
   };
   const encode = (value: unknown) =>
@@ -70,7 +77,10 @@ async function provider(
   options: {
     expiresIn?: number;
     accountStatus?: number | (() => number);
+    onboarding?: 'pending' | 'verifyEmail' | 'completeProfile';
+    noStore?: boolean;
     wrongNonce?: boolean;
+    claimAdmin?: boolean;
     missingLogout?: boolean;
     admin?: boolean;
     inventoryStoreId?: string | (() => string | undefined);
@@ -134,6 +144,7 @@ async function provider(
               options.wrongNonce
                 ? 'wrong-nonce'
                 : (authorization?.searchParams.get('nonce') ?? ''),
+              options.claimAdmin,
             ),
             access_token: accessToken,
             refresh_token: refreshToken,
@@ -153,6 +164,16 @@ async function provider(
         return route.fulfill({ status: 404, headers });
     }
   });
+  await page.route('**/api/v1/users/onboarding', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postData()).toBeNull();
+    expect(route.request().headers().authorization).toBe(
+      `Bearer ${accessToken}`,
+    );
+    return options.onboarding
+      ? route.fulfill({ json: { status: options.onboarding } })
+      : route.fulfill({ status: 403 });
+  });
   await page.route('**/api/v1/users/me', async (route) => {
     expect(route.request().headers().authorization).toBe(
       `Bearer ${accessToken}`,
@@ -160,7 +181,8 @@ async function provider(
     const membershipStore =
       typeof options.inventoryStoreId === 'function'
         ? options.inventoryStoreId()
-        : options.inventoryStoreId;
+        : (options.inventoryStoreId ??
+          (options.noStore || options.admin ? undefined : northId));
     const status =
       typeof options.accountStatus === 'function'
         ? options.accountStatus()
@@ -172,6 +194,7 @@ async function provider(
               id: '6b1ba994-e470-48e4-ba1b-cc7d122e75ac',
               createdAt: '2026-05-01T00:00:00Z',
               isAdmin: options.admin ?? false,
+              emailVerified: true,
               globalStorePermissions: options.admin
                 ? ['storeRead', 'inventoryAuditRead']
                 : [],
@@ -180,14 +203,16 @@ async function provider(
                     {
                       userId: '6b1ba994-e470-48e4-ba1b-cc7d122e75ac',
                       storeId: membershipStore,
-                      role: 'manager',
+                      role: options.inventoryStoreId ? 'manager' : 'viewer',
                       grantedAt: '2026-05-01T00:00:00Z',
-                      permissions: [
-                        'storeRead',
-                        'orderWrite',
-                        'inventoryWrite',
-                        'inventoryAuditRead',
-                      ],
+                      permissions: !options.inventoryStoreId
+                        ? ['storeRead']
+                        : [
+                            'storeRead',
+                            'orderWrite',
+                            'inventoryWrite',
+                            'inventoryAuditRead',
+                          ],
                     },
                   ]
                 : [],
@@ -210,6 +235,184 @@ async function provider(
   };
 }
 
+test('demo sign-up leads to provider sign-in and a pending account without a role picker', async ({
+  page,
+}) => {
+  const fixture = await provider(page, {
+    accountStatus: 403,
+    onboarding: 'pending',
+    claimAdmin: true,
+  });
+  const calls: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/'))
+      calls.push(request.method() + ' ' + url.pathname + url.search);
+  });
+  await page.goto('/demo');
+  await page.getByRole('link', { name: 'Sign Up' }).click();
+  await expect(page).toHaveURL('/register');
+  await expect(page.getByText('Invitation only')).toBeVisible();
+  await expect(page.locator('main form,main input,main select')).toHaveCount(0);
+  await page
+    .getByRole('main')
+    .getByRole('link', { name: 'Continue to sign in' })
+    .click();
+  expect(calls).toEqual([]);
+  await page.getByRole('button', { name: 'Continue to sign in' }).click();
+  await expect(page.getByText(/pending approval/)).toBeVisible();
+  expect(calls).toEqual([
+    'GET /api/v1/users/me',
+    'POST /api/v1/users/onboarding',
+  ]);
+  expect(fixture.exchanges()).toBe(1);
+  await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(
+    0,
+  );
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page).toHaveURL('/signed-out');
+});
+
+test('viewer cannot gain order or admin controls via provider roles or the URL', async ({
+  page,
+}) => {
+  await provider(page, { claimAdmin: true });
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/') && request.method() !== 'GET')
+      writes.push(url.pathname);
+  });
+  await page.goto('/app/orders/new?role=manager&isAdmin=true&store=' + northId);
+  await page.getByRole('button', { name: 'Continue to sign in' }).click();
+  await expect(
+    page.getByText(/does not have permission to create orders/),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add product' })).toHaveCount(
+    0,
+  );
+  await page
+    .getByRole('navigation', { name: 'Workspace' })
+    .getByRole('link', { name: 'Stores' })
+    .click();
+  await expect(
+    page.getByRole('heading', { name: 'Stores', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /add store|create store/i }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: /User menu for/ }).click();
+  await page.getByRole('menuitem', { name: 'Settings' }).click();
+  await expect(page.getByText('viewer', { exact: true })).toBeVisible();
+  await expect(page.getByText('Administrator', { exact: true })).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test('network loss during onboarding stays closed and retries only on request', async ({
+  page,
+}) => {
+  await provider(page, { accountStatus: 403, onboarding: 'pending' });
+  let attempts = 0;
+  await page.route('**/api/v1/users/onboarding', (route) =>
+    ++attempts === 1 ? route.abort('connectionreset') : route.fallback(),
+  );
+  await page.goto('/app');
+  await page.getByRole('button', { name: 'Continue to sign in' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Couldn’t verify access' }),
+  ).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(
+    0,
+  );
+  expect(attempts).toBe(1);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText(/pending approval/)).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+test('keeps a verified invitation pending until a fresh profile confirms approval', async ({
+  page,
+}) => {
+  let status = 403;
+  const paths: string[] = [];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith('/api/')) paths.push(pathname);
+  });
+  await provider(page, { accountStatus: () => status, onboarding: 'pending' });
+  await page.goto('/app/settings');
+  await page.getByRole('button', { name: 'Continue to sign in' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Welcome to RetailFlow' }),
+  ).toBeVisible();
+  await expect(page.getByText(/pending approval/)).toBeVisible();
+  await auditMobile(page);
+  expect(paths).toEqual(['/api/v1/users/me', '/api/v1/users/onboarding']);
+  status = 200;
+  await page.getByRole('button', { name: 'Check access' }).click();
+  await expect(page.getByText('Onboarding complete')).toBeVisible();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Settings' }),
+  ).toBeFocused();
+  await expect(page.getByText('Verified', { exact: true })).toBeVisible();
+  await expect(page.getByText('viewer', { exact: true })).toBeVisible();
+  expect(paths.filter((path) => path.endsWith('/onboarding'))).toHaveLength(1);
+  await auditMobile(page);
+});
+
+for (const [step, title] of [
+  ['verifyEmail', 'Verify your email'],
+  ['completeProfile', 'Complete your profile'],
+  ['noStore', 'No store access'],
+] as const) {
+  test(`${step} shows next steps without opening a business screen`, async ({
+    page,
+  }) => {
+    await provider(
+      page,
+      step === 'noStore'
+        ? { noStore: true }
+        : { accountStatus: 403, onboarding: step },
+    );
+    await page.goto('/app/orders');
+    await page.getByRole('button', { name: 'Continue to sign in' }).click();
+    await expect(page.getByRole('heading', { name: title })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Orders' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page).toHaveURL('/signed-out');
+  });
+}
+
+test('does not automatically retry onboarding or display sensitive errors', async ({
+  page,
+}) => {
+  await provider(page, { accountStatus: 403 });
+  let attempts = 0;
+  await page.route('**/api/v1/users/onboarding', (route) => {
+    attempts++;
+    return route.fulfill({
+      status: 429,
+      json: { detail: 'sensitive provider diagnostic' },
+    });
+  });
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Continue to sign in' }).click();
+  await expect(page.getByText(/Wait a minute/)).toBeVisible();
+  await expect(page.getByText('sensitive provider diagnostic')).toHaveCount(0);
+  expect(attempts).toBe(1);
+});
+
+test('opens password recovery through an interactive provider login', async ({
+  page,
+}) => {
+  const fixture = await provider(page);
+  await page.goto('/login');
+  await page.getByText('Forgot your password?').click();
+  await page.getByRole('button', { name: 'Open provider sign-in' }).click();
+  await expect(page).toHaveURL('/app');
+  expect(fixture.authorization()?.searchParams.get('prompt')).toBe('login');
+});
+
 test('uses PKCE, restores a protected link, keeps tokens in memory and signs out at the provider', async ({
   page,
 }) => {
@@ -224,6 +427,9 @@ test('uses PKCE, restores a protected link, keeps tokens in memory and signs out
   ).toHaveCount(0);
   await page.getByRole('button', { name: 'Continue to sign in' }).click();
   await expect(page).toHaveURL(`${origin}/app/orders?store=queens-north`);
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Orders' }),
+  ).toBeFocused();
   await expect(
     page.getByRole('heading', { name: 'Orders', exact: true }),
   ).toBeVisible();
@@ -250,9 +456,14 @@ test('uses PKCE, restores a protected link, keeps tokens in memory and signs out
     .click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(`${origin}/signed-out`);
+  await expect(page.getByRole('link', { name: 'Return home' })).toHaveAttribute(
+    'href',
+    '/',
+  );
   await expect(
     page.getByRole('heading', { name: 'Signed out', exact: true }),
   ).toBeVisible();
+  await auditMobile(page);
   expect(fixture.logout()?.searchParams.get('client_id')).toBe(clientId);
   expect(fixture.logout()?.searchParams.get('logout_hint')).toBe(
     'fixture-provider-session',
@@ -3380,14 +3591,27 @@ test('public browsing survives failed discovery without calling protected APIs',
   await page.getByRole('button', { name: 'Continue to sign in' }).click();
   await expect(page.getByRole('alert')).toContainText('couldn’t reach');
   expect(discovery).toBeGreaterThan(0);
+  const afterFailure = discovery;
   await page
     .getByRole('navigation', { name: 'Main' })
     .getByRole('link', { name: 'Live Demo' })
     .click();
-  await page.getByRole('button', { name: 'Reserve 3 units' }).click();
-  await expect(page.getByRole('main').getByRole('status')).toContainText(
-    'on hold',
-  );
+  await expect(page.getByText('Demo Environment')).toBeVisible();
+  for (const tab of [
+    'Stores',
+    'Products',
+    'Inventory',
+    'Orders',
+    'Analytics',
+  ]) {
+    await page
+      .getByRole('navigation', { name: 'Demo pages' })
+      .getByRole('link', { name: tab })
+      .click();
+    await expect(page).toHaveURL(origin + '/demo/' + tab.toLowerCase());
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  }
+  expect(discovery).toBe(afterFailure);
   expect(business).toEqual([]);
 });
 
