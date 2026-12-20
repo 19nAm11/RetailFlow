@@ -7,56 +7,116 @@ import { defineConfig } from 'vitest/config';
 import { readApiBaseUrl } from './src/shared/config/environment.ts';
 import { isPage } from './src/shared/auth/paths.ts';
 import type { Connect, Plugin } from 'vite';
+import { indexedPaths, pageMetadata } from './src/app/public/metadata.ts';
 
-// Keep the SPA's accessible not-found screen and the HTTP status in sync.
-function pageStatus(sample: boolean): Plugin {
-  // Run after Vite's host checks, API proxy, static assets and SPA rewrite.
+function siteOrigin(value?: string) {
+  if (!value?.trim()) return '';
+  const url = new URL(value);
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.pathname !== '/' ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error('VITE_PUBLIC_SITE_URL must be a public HTTPS origin.');
+  }
+  return url.origin;
+}
+
+// Use only fixed route metadata. Never copy request paths, search strings or
+// callback parameters into the document head.
+function pageStatus(sample: boolean, origin: string): Plugin {
+  function render(html: string, path: string, missing: boolean) {
+    const meta = pageMetadata(path, missing);
+    const tags = [
+      '<title>' + meta.title + '</title>',
+      '<meta name="description" content="' + meta.description + '">',
+      '<meta name="robots" content="' + meta.robots + '">',
+      '<meta property="og:title" content="' + meta.title + '">',
+      '<meta property="og:description" content="' + meta.description + '">',
+    ];
+    if (origin) {
+      tags.push(
+        '<meta name="site-origin" content="' + origin + '">',
+        '<meta property="og:image" content="' + origin + '/retailflow.svg">',
+      );
+      if (meta.path)
+        tags.push(
+          '<meta property="og:url" content="' + origin + meta.path + '">',
+        );
+    }
+    return html.replace('<title>RetailFlow</title>', tags.join('\n    '));
+  }
+
+  function documentName(path: string, missing: boolean) {
+    if (missing) return '404.html';
+    const { path: publicPath } = pageMetadata(path);
+    return publicPath === '/'
+      ? 'index.html'
+      : publicPath
+        ? publicPath.slice(1) + '.html'
+        : 'private.html';
+  }
+
+  // Run after host checks, API proxy, static assets and SPA rewrite.
   function fallback(
-    html: () => Promise<string>,
-    allowSample: boolean,
+    devHtml?: () => Promise<string>,
   ): Connect.NextHandleFunction {
     return (req, res, next) => {
       const path = req.originalUrl?.split('?')[0];
-      if (
-        req.url !== '/index.html' ||
-        !path ||
-        path === '/index.html' ||
-        isPage(path, allowSample)
-      )
-        return next();
-      void html()
-        .then((body) => {
-          res.writeHead(404, {
+      // Vite can rewrite /FEATURES to /FEATURES.html on a case-insensitive
+      // filesystem. Validate the original path even for these HTML rewrites.
+      if (!req.url?.endsWith('.html') || !path) return next();
+      const route = path === '/index.html' ? '/' : path;
+      const missing = !isPage(route, !!devHtml && sample);
+      const body = devHtml
+        ? devHtml().then((html) => render(html, route, missing))
+        : readFile(root + 'dist/' + documentName(route, missing), 'utf8');
+      void body
+        .then((html) => {
+          res.writeHead(missing ? 404 : 200, {
             'Content-Type': 'text/html; charset=utf-8',
             'Cache-Control': 'no-store',
           });
-          res.end(body);
+          res.end(html);
         })
         .catch(next);
     };
   }
   return {
     name: 'retailflow-page-status',
+    enforce: 'post',
     configureServer(server) {
       return () => {
         server.middlewares.use(
-          fallback(
-            async () =>
-              server.transformIndexHtml(
-                '/index.html',
-                await readFile(root + 'index.html', 'utf8'),
-              ),
-            sample,
+          fallback(async () =>
+            server.transformIndexHtml(
+              '/index.html',
+              await readFile(root + 'index.html', 'utf8'),
+            ),
           ),
         );
       };
     },
     configurePreviewServer(server) {
       return () => {
-        server.middlewares.use(
-          fallback(() => readFile(root + 'dist/index.html', 'utf8'), false),
-        );
+        server.middlewares.use(fallback());
       };
+    },
+    generateBundle(_, bundle) {
+      const index = bundle['index.html'];
+      if (index?.type !== 'asset' || typeof index.source !== 'string')
+        throw new Error('Missing SPA entry document.');
+      const html = index.source;
+      for (const path of [...indexedPaths, '/app', '/404']) {
+        const missing = path === '/404';
+        const fileName = documentName(path, missing);
+        const source = render(html, path, missing);
+        if (path === '/') index.source = source;
+        else this.emitFile({ type: 'asset', fileName, source });
+      }
     },
   };
 }
@@ -66,6 +126,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, root, [
     'VITE_DEMO_MODE',
+    'VITE_PUBLIC_SITE_URL',
     'VITE_API_BASE_URL',
     'DEV_',
   ]);
@@ -84,11 +145,18 @@ export default defineConfig(({ command, mode }) => {
   return {
     root,
     cacheDir: mode.endsWith('e2e') ? `node_modules/.vite-${mode}` : undefined,
-    plugins: [react(), pageStatus(env.VITE_DEMO_MODE === 'true')],
+    plugins: [
+      react(),
+      pageStatus(
+        env.VITE_DEMO_MODE === 'true',
+        siteOrigin(env.VITE_PUBLIC_SITE_URL),
+      ),
+    ],
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     },
     server: {
+      cors: false,
       host: 'localhost',
       port: 5173,
       strictPort: true,
@@ -96,14 +164,19 @@ export default defineConfig(({ command, mode }) => {
         useDevServer && certFile && keyFile
           ? { cert: readFileSync(certFile), key: readFileSync(keyFile) }
           : undefined,
-      proxy: {
-        [`^${apiBase}(?:[/?]|$)`]: {
-          target: env.DEV_API_PROXY_TARGET?.trim() || 'http://127.0.0.1:5080',
-          changeOrigin: true,
-          rewrite: (path) => `/api/v1${path.slice(apiBase.length)}`,
-        },
-      },
+      // An unmatched test request must never reach a developer's live API.
+      proxy: mode.endsWith('e2e')
+        ? undefined
+        : {
+            [`^${apiBase}(?:[/?]|$)`]: {
+              target:
+                env.DEV_API_PROXY_TARGET?.trim() || 'http://127.0.0.1:5080',
+              changeOrigin: true,
+              rewrite: (path) => `/api/v1${path.slice(apiBase.length)}`,
+            },
+          },
     },
+    preview: { cors: false },
     test: {
       environment: 'node',
       include: ['src/**/*.test.{ts,tsx}'],

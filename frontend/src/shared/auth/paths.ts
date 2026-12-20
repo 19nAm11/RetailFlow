@@ -1,10 +1,18 @@
 import { isResourceId } from '../api/resourceId.ts';
 
+export const demoPaths = [
+  '/demo',
+  '/demo/stores',
+  '/demo/products',
+  '/demo/inventory',
+  '/demo/orders',
+  '/demo/analytics',
+] as const;
 export const publicPaths = [
   '/',
   '/features',
   '/architecture',
-  '/demo',
+  ...demoPaths,
   '/login',
   '/register',
 ];

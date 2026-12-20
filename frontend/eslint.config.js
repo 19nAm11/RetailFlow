@@ -19,6 +19,39 @@ export default defineConfig(
     extends: [reactHooks.configs.flat.recommended],
   },
   {
+    files: ['src/app/public/demo/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '**/features/**',
+                '**/shared/api/**',
+                '**/shared/auth/session',
+                '**/AuthRoutes',
+                'oidc-client-ts',
+                '@tanstack/react-query',
+              ],
+              message:
+                'Keep the public demo independent of authenticated data and session clients.',
+            },
+          ],
+        },
+      ],
+      'no-restricted-globals': [
+        'error',
+        'fetch',
+        'XMLHttpRequest',
+        'WebSocket',
+        'EventSource',
+        'localStorage',
+        'sessionStorage',
+      ],
+    },
+  },
+  {
     files: ['*.config.{js,ts}', 'e2e/**/*.ts'],
     languageOptions: { globals: globals.node },
   },

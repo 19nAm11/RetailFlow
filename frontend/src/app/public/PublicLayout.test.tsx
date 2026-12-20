@@ -4,7 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PublicLayout } from './PublicLayout';
-import { Demo, Home, Register } from './PublicPages';
+import { Home } from './Home';
+import { Features } from './Features';
+import { Architecture } from './Architecture';
+import { pageMetadata } from './metadata';
+import { Register } from './PublicPages';
 
 describe('public layout', () => {
   let node: HTMLDivElement;
@@ -57,6 +61,110 @@ describe('public layout', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('explains the product and links to the engineering evidence', async () => {
+    await act(() =>
+      root.render(
+        <MemoryRouter>
+          <Home />
+        </MemoryRouter>,
+      ),
+    );
+    const headings = Array.from(
+      node.querySelectorAll('h3'),
+      (h) => h.textContent,
+    );
+    expect(headings).toEqual(
+      expect.arrayContaining([
+        'Multi-Store Management',
+        'Product Catalog',
+        'Inventory Tracking',
+        'Order Processing',
+        'Stock Reservations',
+        'Sales Analytics',
+        'Atomic Inventory Reservations',
+        'Transactional Order Processing',
+        'Reliable Event Processing',
+        'Automated Testing',
+      ]),
+    );
+    expect(node.querySelectorAll('ol li')).toHaveLength(3);
+    expect(node.querySelector('main a[href="/architecture"]')).not.toBeNull();
+    expect(node.querySelector('main a[href="/features"]')).not.toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('gives every feature an example and links to the anonymous demo', async () => {
+    await act(() =>
+      root.render(
+        <MemoryRouter>
+          <Features />
+        </MemoryRouter>,
+      ),
+    );
+    const previews = Array.from(node.querySelectorAll('section:has(figure)'));
+    expect(
+      previews.map((section) => section.querySelector('h2')?.textContent),
+    ).toEqual([
+      'Store management',
+      'Product management',
+      'Inventory management',
+      'Stock movements',
+      'Order reservations',
+      'Order confirmation',
+      'Cancellation',
+      'Sales analytics',
+      'Authentication',
+      'Authorization',
+      'Reliability',
+    ]);
+    for (const section of previews) {
+      expect(section.querySelector('p')?.textContent).toBeTruthy();
+      expect(section.querySelector('figure dd')?.textContent).toBeTruthy();
+    }
+    expect(node.querySelector('a[href="/demo"]')).not.toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes the transaction from asynchronous delivery and links to the source', async () => {
+    await act(() =>
+      root.render(
+        <MemoryRouter>
+          <Architecture />
+        </MemoryRouter>,
+      ),
+    );
+    const diagrams = Array.from(node.querySelectorAll('figure'), (f) =>
+      Array.from(f.querySelectorAll('strong'), (el) => el.textContent),
+    );
+    expect(diagrams).toEqual([
+      ['React client', 'ASP.NET Core API', 'PostgreSQL'],
+      ['PostgreSQL', 'Worker', 'RabbitMQ', 'Worker', 'PostgreSQL'],
+    ]);
+    expect(node.textContent).toContain('eventually consistent');
+    expect(node.textContent).toContain('at-least-once');
+    expect(
+      node.querySelector('a[href="https://github.com/19nAm11/RetailFlow"]'),
+    ).not.toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('only indexes public content and normalizes trailing slashes', () => {
+    expect(pageMetadata('/features/')).toEqual(pageMetadata('/features'));
+    for (const path of [
+      '/app',
+      '/app/settings',
+      '/login',
+      '/auth/callback',
+      '/orders',
+      '/unknown',
+      '/sample',
+      '/signed-out',
+    ]) {
+      expect(pageMetadata(path).robots).toContain('noindex');
+      expect(pageMetadata(path).path).toBe('');
+    }
+  });
+
   it('explains provisioning without collecting credentials', async () => {
     await act(() =>
       root.render(
@@ -68,39 +176,15 @@ describe('public layout', () => {
       ),
     );
     expect(node.querySelector('main')?.textContent).toContain('administrator');
+    expect(node.querySelector('main')?.textContent).toContain(
+      'Invitation only',
+    );
+    expect(node.querySelectorAll('main ol li')).toHaveLength(3);
+    expect(node.querySelector('main ol')?.textContent).toContain(
+      'Verify your email',
+    );
     expect(node.querySelector('main a[href="/login"]')).not.toBeNull();
     expect(node.querySelector('input,form')).toBeNull();
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it('changes only sample stock on reserve, cancel and confirm', async () => {
-    await act(() =>
-      root.render(
-        <MemoryRouter>
-          <Demo />
-        </MemoryRouter>,
-      ),
-    );
-    const balances = () =>
-      Array.from(node.querySelectorAll('dd'), (dd) => dd.textContent);
-    async function click(label: string) {
-      const button = Array.from(node.querySelectorAll('button')).find(
-        (b) => b.textContent === label,
-      );
-      await act(() => button!.click());
-    }
-    expect(balances()).toEqual(['12', '0', '12']);
-    await click('Reserve 3 units');
-    expect(balances()).toEqual(['12', '3', '9']);
-    await click('Cancel order');
-    expect(balances()).toEqual(['12', '0', '12']);
-    await click('Start over');
-    await click('Reserve 3 units');
-    await click('Confirm order');
-    expect(balances()).toEqual(['9', '0', '9']);
-    expect(node.querySelector('[role=status]')?.textContent).toContain(
-      'confirmed',
-    );
     expect(fetch).not.toHaveBeenCalled();
   });
 });

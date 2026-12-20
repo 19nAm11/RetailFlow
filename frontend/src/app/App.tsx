@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   createBrowserRouter,
   Navigate,
@@ -7,28 +8,25 @@ import {
 } from 'react-router';
 import type { RouteObject } from 'react-router';
 import { ConnectionNotice } from '@/shared/ui/requestFeedback';
-import { isPage, samplePaths } from '@/shared/auth/paths';
+import { demoPaths, isPage, samplePaths } from '@/shared/auth/paths';
 import { safeReturnPath, signInPath } from '@/shared/auth/returnPath';
 import { RouteFailure } from './RouteFailure';
 import { PublicLayout } from './public/PublicLayout';
-import {
-  Home,
-  Features,
-  Architecture,
-  Demo,
-  Register,
-  NotFound,
-} from './public/PublicPages';
+import { Home } from './public/Home';
+import { syncMetadata } from './public/metadata';
+import { Register, NotFound } from './public/PublicPages';
 
 const allowSample =
   import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true';
 
 function PageBoundary() {
   const { pathname } = useLocation();
+  const missing = !isPage(pathname, allowSample);
+  useEffect(() => syncMetadata(pathname, missing), [pathname, missing]);
   if (pathname === '/index.html') return <Navigate replace to="/" />;
   // React Router matches case-insensitively by default. Use the same path
   // rules as the document server before mounting any matched page.
-  if (!isPage(pathname, allowSample)) {
+  if (missing) {
     return (
       <PublicLayout>
         <NotFound />
@@ -168,9 +166,24 @@ const router = createBrowserRouter([
         Component: PublicLayout,
         children: [
           { index: true, Component: Home },
-          { path: '/features', Component: Features },
-          { path: '/architecture', Component: Architecture },
-          { path: '/demo', Component: Demo },
+          {
+            path: '/features',
+            lazy: async () => ({
+              Component: (await import('./public/Features')).Features,
+            }),
+          },
+          {
+            path: '/architecture',
+            lazy: async () => ({
+              Component: (await import('./public/Architecture')).Architecture,
+            }),
+          },
+          ...demoPaths.map((path) => ({
+            path,
+            lazy: async () => ({
+              Component: (await import('./public/demo/DemoPage')).DemoPage,
+            }),
+          })),
           { path: '/register', Component: Register },
           {
             path: '/login',
