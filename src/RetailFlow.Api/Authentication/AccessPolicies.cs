@@ -6,6 +6,7 @@ namespace RetailFlow.Api.Authentication;
 internal static class AccessPolicies
 {
     public const string Authenticated = "Authenticated";
+    public const string ExternalIdentity = "ExternalIdentity";
     public const string AdminOnly = "AdminOnly";
     public const string StoreRead = "StoreRead";
     public const string OrderWrite = "OrderWrite";
@@ -14,6 +15,8 @@ internal static class AccessPolicies
 
     public static void Configure(AuthorizationOptions options)
     {
+        // Only the invitation endpoint may run before a local account is approved.
+        options.AddPolicy(ExternalIdentity, policy => policy.RequireAuthenticatedUser());
         Add(Authenticated, new AccessRequirement());
         Add(AdminOnly, new AccessRequirement(RequiresAdmin: true));
         Add(StoreRead, new AccessRequirement(StorePermissions.StoreRead));

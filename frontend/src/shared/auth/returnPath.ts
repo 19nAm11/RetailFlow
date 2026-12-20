@@ -32,7 +32,10 @@ export function safeReturnPath(value: unknown) {
   if (!url || url.origin !== 'https://retailflow.invalid') return '/app';
   const path = workspacePath(url.pathname);
   if (!path) return '/app';
-  for (const param of protocolParams) url.searchParams.delete(param);
+  for (const name of new Set(url.searchParams.keys())) {
+    if (protocolParams.includes(name.toLowerCase()))
+      url.searchParams.delete(name);
+  }
   const hash = /^#[a-z][\w-]*$/i.test(url.hash) ? url.hash : '';
   return `${path}${url.search}${hash}`;
 }

@@ -269,6 +269,13 @@ function WorkspaceLayout() {
     session.kind === 'authenticated' && currentPath === '/analytics';
   const orderDetails = currentPath.startsWith('/orders/') && !createOrder;
   const livePage = session.kind === 'authenticated';
+  // The sign-in or approval card has unmounted. Announce the newly available
+  // workspace without stealing focus from a control or a route dialog.
+  useEffect(() => {
+    if (livePage && document.activeElement === document.body) {
+      (main.current?.querySelector('h1') ?? main.current)?.focus();
+    }
+  }, [livePage]);
   const showHeaderStorePicker =
     currentPath !== '/settings' &&
     !liveStores &&

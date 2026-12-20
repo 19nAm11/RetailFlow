@@ -1,9 +1,11 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -14,6 +16,61 @@ namespace RetailFlow.IntegrationTests;
 
 public sealed class HealthAndOpenApiTests
 {
+    [Fact]
+    public async Task EveryBusinessEndpointRequiresAnApplicationPolicyAndChallengesAnonymousRequests()
+    {
+        using var factory = new ProbeFactory(Environments.Production, "192.0.2.10");
+        using var client = factory.CreateClient();
+        var endpoints = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Where(endpoint => endpoint.RoutePattern.RawText?.StartsWith("/api/v1/", StringComparison.Ordinal) == true)
+            .Where(endpoint => endpoint.RoutePattern.RawText is not ("/api/v1/health/live" or "/api/v1/health/ready"))
+            .ToArray();
+        Assert.Contains(endpoints, endpoint => endpoint.RoutePattern.RawText == "/api/v1/orders");
+        Assert.Contains(endpoints, endpoint => endpoint.RoutePattern.RawText == "/api/v1/inventory/adjustments");
+        foreach (var endpoint in endpoints)
+        {
+            var path = endpoint.RoutePattern.RawText!;
+            Assert.Null(endpoint.Metadata.GetMetadata<IAllowAnonymous>());
+            var authorization = endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>();
+            var policy = Assert.Single(authorization).Policy;
+            if (path == "/api/v1/users/onboarding")
+            {
+                Assert.Equal("ExternalIdentity", policy);
+            }
+            else
+            {
+                Assert.Contains(policy, new[] { "Authenticated", "AdminOnly", "StoreRead", "InventoryWrite", "InventoryAuditRead", "OrderWrite" });
+            }
+            foreach (var parameter in endpoint.RoutePattern.Parameters)
+            {
+                path = path.Replace($"{{{parameter.Name}:guid}}", Guid.NewGuid().ToString(), StringComparison.Ordinal);
+            }
+            foreach (var method in endpoint.Metadata.GetRequiredMetadata<IHttpMethodMetadata>().HttpMethods)
+            {
+                using var request = new HttpRequestMessage(new HttpMethod(method), path);
+                request.Headers.Referrer = new Uri("https://example.invalid/demo");
+                request.Headers.Add("Origin", "https://example.invalid");
+                using var response = await client.SendAsync(request);
+                Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+                Assert.True(response.StatusCode == HttpStatusCode.Unauthorized, $"{method} {path} returned {response.StatusCode}");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task CrossOriginPreflightDoesNotAuthorizeBrowserWrites()
+    {
+        using var factory = new ProbeFactory(Environments.Production, "192.0.2.10");
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Options, "/api/v1/orders");
+        request.Headers.Add("Origin", "https://example.invalid");
+        request.Headers.Add("Access-Control-Request-Method", "POST");
+        request.Headers.Add("Access-Control-Request-Headers", "authorization,content-type");
+        using var response = await client.SendAsync(request);
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Credentials"));
+    }
+
     [Theory]
     [InlineData("/health/live")]
     [InlineData("/api/v1/health/live")]

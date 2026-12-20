@@ -17,7 +17,9 @@ Staff and Viewer access applies to an assigned, active store with an unrevoked m
 | Read stock and order summary reports | `StoreRead` | All stores, including history | Assigned store | Assigned store | Assigned store |
 | Read inventory movement and audit reports | `InventoryAuditRead` | All stores, including history | Assigned store | Denied | Denied |
 
-`Authenticated` is the baseline policy for enabled accounts, including accounts without a store assignment. It protects `/api/v1/users/me`. The Admin policy protects account management, store creation and updates, and global product creation, updates, listing, and detail lookup. Analytics dashboards are optional. [REST API contract](api-contract.md#authentication-and-authorization) · [RetailFlow user stories](user-stories.md)
+`ExternalIdentity` is reserved for the bodyless [invitation endpoint](checkpoint-i-plus/registration-design.md). A valid token alone authorizes no business operation. Pending and disabled users are excluded from application access resolution.
+
+`Authenticated` is the baseline policy for enabled, approved accounts, including accounts without a store assignment. It protects `/api/v1/users/me`. The Admin policy protects account management, store creation and updates, and global product creation, updates, listing, and detail lookup. Analytics dashboards are optional. [REST API contract](api-contract.md#authentication-and-authorization) · [RetailFlow user stories](user-stories.md)
 
 ## Applying policies to routes
 

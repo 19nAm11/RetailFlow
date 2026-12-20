@@ -24,6 +24,7 @@ public sealed class RetailFlowDbContext(DbContextOptions<RetailFlowDbContext> op
     public DbSet<ProcessedMessage> ProcessedMessages => Set<ProcessedMessage>();
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
     public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
+    public DbSet<PendingAccess> PendingAccess => Set<PendingAccess>();
     public DbSet<StoreMembership> StoreMemberships => Set<StoreMembership>();
     public DbSet<AccessAuditEntry> AccessAudit => Set<AccessAuditEntry>();
 
@@ -31,5 +32,13 @@ public sealed class RetailFlowDbContext(DbContextOptions<RetailFlowDbContext> op
     {
         modelBuilder.HasDefaultSchema(Schema);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(RetailFlowDbContext).Assembly);
+        modelBuilder.Entity<PendingAccess>(builder =>
+        {
+            builder.ToTable("pending_user_access");
+            builder.HasKey(row => row.UserId).HasName("pk_pending_user_access");
+            builder.Property(row => row.UserId).HasColumnName("user_id").ValueGeneratedNever();
+            builder.HasOne<UserAccount>().WithOne().HasForeignKey<PendingAccess>(row => row.UserId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_pending_user_access_users");
+        });
     }
 }

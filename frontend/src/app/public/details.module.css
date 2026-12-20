@@ -1,0 +1,155 @@
+.intro {
+  background:
+    radial-gradient(ellipse at top right, #e9e3ff, transparent 65%),
+    linear-gradient(#fff, #f8f7ff);
+  border-bottom: 1px solid var(--border);
+}
+.catalog,
+.guide {
+  width: min(90%, 64rem);
+  margin-inline: auto;
+}
+.feature {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  align-items: center;
+  gap: 9%;
+  padding: 3rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.feature h2,
+.guide h2 {
+  font-size: clamp(1.6rem, 3vw, 2.16rem);
+  margin-top: 1rem;
+}
+.feature p,
+.guide p {
+  color: var(--muted);
+  margin-top: 0.8rem;
+  line-height: 1.72;
+  max-width: 72ch;
+}
+.feature figure {
+  padding: 1.3rem 1.5rem;
+  box-shadow: 0 8px 28px #48387f0d;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+}
+.feature figcaption,
+.feature dl div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.feature figcaption {
+  font-weight: 680;
+  margin-bottom: 0.5rem;
+}
+.feature figcaption span {
+  font-size: 0.7rem;
+  font-weight: 550;
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 0.22rem 0.6rem;
+  border-radius: 3rem;
+}
+.feature dl {
+  margin: 0;
+  font-size: 0.86rem;
+}
+.feature dl div {
+  padding-block: 0.55rem;
+}
+.feature dl div + div {
+  border-top: 1px solid var(--border);
+}
+.feature dt {
+  color: var(--muted);
+}
+.feature dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+.guide {
+  max-width: 58rem;
+  padding-bottom: 5rem;
+}
+.guide h2 {
+  margin-top: 3.2rem;
+}
+.guide h3 {
+  margin-top: 2rem;
+  font-size: 1.27rem;
+  letter-spacing: -0.02em;
+}
+.guide p {
+  max-width: 80ch;
+}
+.diagram {
+  background: #f6f5ff;
+  padding: 1.5rem;
+  margin: 1.8rem 0;
+  border-radius: 1rem;
+}
+.diagram figcaption {
+  font-size: 0.94rem;
+  font-weight: 650;
+  margin-bottom: 1rem;
+}
+.diagram ol {
+  padding: 0;
+  list-style: none;
+  margin: 0;
+  display: flex;
+  gap: 1.65rem;
+}
+.diagram li {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+  padding: 1rem 0.45rem;
+  background: white;
+  border: 1px solid #dedcf6;
+  border-radius: 0.7rem;
+  position: relative;
+}
+.diagram strong {
+  color: var(--text);
+  font-size: 0.9rem;
+  margin: 0.6rem 0 0.2rem;
+}
+.diagram svg {
+  color: var(--accent);
+}
+.arrow {
+  position: absolute;
+  left: -1.4rem;
+  top: calc(50% - 0.55rem);
+}
+@media (max-width: 57rem) {
+  .diagram ol {
+    flex-direction: column;
+  }
+  .arrow {
+    top: -1.4rem;
+    left: calc(50% - 0.55rem);
+    transform: rotate(90deg);
+  }
+}
+@media (max-width: 45rem) {
+  .feature {
+    grid-template-columns: 1fr;
+    gap: 1.4rem;
+    padding: 2rem 0;
+  }
+  .feature figure,
+  .diagram {
+    padding: 1rem;
+  }
+}

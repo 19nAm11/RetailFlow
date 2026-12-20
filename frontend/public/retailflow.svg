@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#f5f3ff"/>
+  <g font-family="system-ui,sans-serif" font-weight="700" fill="#191a35">
+    <text x="100" y="160" font-size="52" fill="#5636d8">RetailFlow</text>
+    <text x="100" y="320" font-size="84">Inventory Management</text>
+    <text x="100" y="425" font-size="84">Built for <tspan fill="#5636d8">Modern Retail</tspan></text>
+  </g>
+</svg>

@@ -282,6 +282,25 @@ async function main() {
       'Store details, movement history and order creation catalog loaded through the real API',
     );
 
+    step = 'account settings and hosted profile';
+    await page.getByRole('button', { name: /^User menu for / }).click();
+    await page.getByRole('menuitem', { name: 'Settings' }).click();
+    await expect(page.getByText('Onboarding complete')).toBeVisible();
+    await expect(page.getByText('manager', { exact: true })).toBeVisible();
+    const manage = page.getByRole('link', {
+      name: /Manage profile and password/,
+    });
+    await expect(manage).toHaveAttribute('href', issuer + '/account/');
+    const popup = context.waitForEvent('page');
+    await manage.click();
+    const hosted = await popup;
+    await hosted.waitForURL(issuer + '/account/**');
+    await expect(hosted.locator('main')).toBeVisible();
+    await hosted.close();
+    console.log(
+      'Settings resolved the manager role and opened the Keycloak account console',
+    );
+
     step = 'provider logout and protected redirect';
     const logoutRequest = page.waitForRequest((request) =>
       request.url().startsWith(metadata.end_session_endpoint),

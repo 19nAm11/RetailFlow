@@ -13,13 +13,13 @@ const links = [
   ['/demo', 'Live Demo'],
 ] as const;
 
-type ActionProps = { to: string; children: ReactNode };
+type ActionProps = { to: string; children: ReactNode; arrow?: boolean };
 
-export function PrimaryCTA({ to, children }: ActionProps) {
+export function PrimaryCTA({ to, children, arrow = true }: ActionProps) {
   return (
     <Link className={styles.primary} to={to}>
       {children}
-      <ArrowRight size={17} aria-hidden="true" />
+      {arrow && <ArrowRight size={17} aria-hidden="true" />}
     </Link>
   );
 }
@@ -32,13 +32,21 @@ export function SecondaryCTA({ to, children }: ActionProps) {
   );
 }
 
-function Brand() {
+export function Wordmark() {
   return (
-    <Link to="/" className={styles.brand} aria-label="RetailFlow home">
+    <>
       <span>
         <Warehouse size={22} aria-hidden="true" />
       </span>
       RetailFlow
+    </>
+  );
+}
+
+function Brand() {
+  return (
+    <Link to="/" className={styles.brand} aria-label="RetailFlow home">
+      <Wordmark />
     </Link>
   );
 }
@@ -50,7 +58,7 @@ export function PublicNavigation({ mobile = false }: { mobile?: boolean }) {
       className={mobile ? styles.drawer : styles.navigation}
     >
       {links.map(([path, label]) => (
-        <NavLink key={path} to={path} end>
+        <NavLink key={path} to={path} end={path !== '/demo'}>
           {label}
         </NavLink>
       ))}
@@ -150,22 +158,14 @@ export function PublicFooter() {
               {label}
             </Link>
           ))}
+          <a href="https://github.com/19nAm11/RetailFlow">GitHub</a>
         </nav>
       </div>
     </footer>
   );
 }
 
-export function PublicPageContainer({
-  title,
-  children,
-}: {
-  title: string;
-  children: ReactNode;
-}) {
-  useEffect(() => {
-    document.title = title + ' | RetailFlow';
-  }, [title]);
+export function PublicPageContainer({ children }: { children: ReactNode }) {
   return (
     <main id="main-content" tabIndex={-1} className={styles.content}>
       {children}

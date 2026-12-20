@@ -1,4 +1,13 @@
 services:
+  mailpit:
+    image: axllent/mailpit:v1.31.1
+    environment:
+      MP_UI_AUTH_FILE: /config/mailpit-auth
+      MP_ALLOWED_HOSTS: localhost,127.0.0.1
+    ports:
+      - "127.0.0.1:8025:8025"
+    volumes:
+      - ./secrets/local-auth/mailpit-auth:/config/mailpit-auth:ro
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
     command: [start-dev, --import-realm]

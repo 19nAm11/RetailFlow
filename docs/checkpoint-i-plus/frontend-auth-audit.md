@@ -17,7 +17,7 @@ The public root had no landing page. [main.tsx](../../frontend/src/main.tsx) mou
 - The callback removes protocol parameters, verifies the provider and identity, then calls `GET /api/v1/users/me`. Only an accepted account may mount the live shell. Account refusal, verification failure and expiration have different UI states. Expiry or a 401 clears access. Sign-out clears local state before provider logout, even when logout fails.
 - The [typed API client](../../frontend/src/shared/api/client.ts) and [transport](../../frontend/src/shared/api/transport.ts) require an access token, use same-origin requests, decode responses and support cancellation. Only eligible reads retry automatically. The [store directory hook](../../frontend/src/features/stores/useAccessibleStores.ts) loads server-authorized stores. URL parameters are selections, never grants.
 - [JWT validation](../../src/RetailFlow.Api/Authentication/ApiAuthentication.cs) requires HTTPS discovery, exact issuer and audience, RS256 signature, lifetime, subject and issue time. [Application authorization](../../src/RetailFlow.Api/Authentication/ApplicationAuthorization.cs) resolves current access by issuer and subject through [PostgreSQL](../../src/RetailFlow.Infrastructure/Persistence/ApplicationAccessResolver.cs). Every selected store must qualify. Viewer, Staff Associate and Staff Manager are membership roles. Global Admin requires verified MFA. Inventory adjustments and order writes still require corresponding store permissions. See the [matrix](../authorization.md).
-- The provider owns passwords and MFA. The API provisions accounts administratively. The registration page should explain this process without accepting credentials or granting access. See [OIDC configuration](../oidc-authentication.md).
+- The provider owns passwords and MFA. Phase 4 adds [controlled invitations](registration-design.md) alongside administrative provisioning. The registration page explains the process without accepting credentials or granting access. See [OIDC configuration](../oidc-authentication.md).
 
 ## I+02–I+04 · Design and reuse
 
@@ -30,7 +30,7 @@ Existing coverage includes [return-path tests](../../frontend/src/shared/auth/re
 | Routes | Access and behavior |
 | --- | --- |
 | `/`, `/features`, `/architecture` | Anonymous content. [PublicLayout](../../frontend/src/app/public/PublicLayout.tsx) supplies navigation, mobile drawer, keyboard focus, skip link, footer and actions. The home illustration is labeled sample data. |
-| `/demo`, `/register` | [Public pages](../../frontend/src/app/public/PublicPages.tsx) simulate stock reservations in memory and explain account provisioning. Neither accesses the business API. |
+| `/demo`, `/register` | Phase 3 replaced the reservation simulator with the [read-only demo](demo-architecture.md) and five detail routes. Registration explains account provisioning. Neither accesses the business API. |
 | `/login`, `/auth/callback`, `/signed-out` | Lazy authentication routes. Sign-in can explain missing configuration or a discovery failure without blocking the site's other pages. Provider redirect URIs are unchanged. |
 | `/app`, `/app/stores`, `/app/products`, `/app/inventory`, `/app/orders`, `/app/analytics` | Live session and accepted account required before mounting the workspace. The same guard covers store and order details, new orders and movement history. |
 | `/app/settings` | Read-only [account and membership summary](../../frontend/src/app/SettingsPage.tsx) and logout, reached through the user menu. |

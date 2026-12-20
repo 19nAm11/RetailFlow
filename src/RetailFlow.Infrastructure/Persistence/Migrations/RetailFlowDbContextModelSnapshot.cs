@@ -966,6 +966,18 @@ namespace RetailFlow.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RetailFlow.Infrastructure.Persistence.Entities.PendingAccess", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("UserId")
+                        .HasName("pk_pending_user_access");
+
+                    b.ToTable("pending_user_access", "retailflow");
+                });
+
             modelBuilder.Entity("RetailFlow.Infrastructure.Persistence.Entities.ProcessedMessage", b =>
                 {
                     b.Property<string>("ConsumerName")
@@ -1317,6 +1329,16 @@ namespace RetailFlow.Infrastructure.Persistence.Migrations
                         .HasPrincipalKey("Id", "StoreId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_outbox_events_orders");
+                });
+
+            modelBuilder.Entity("RetailFlow.Infrastructure.Persistence.Entities.PendingAccess", b =>
+                {
+                    b.HasOne("RetailFlow.Infrastructure.Persistence.Entities.UserAccount", null)
+                        .WithOne()
+                        .HasForeignKey("RetailFlow.Infrastructure.Persistence.Entities.PendingAccess", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_pending_user_access_users");
                 });
 
             modelBuilder.Entity("RetailFlow.Infrastructure.Persistence.Entities.StoreMembership", b =>
