@@ -19,6 +19,14 @@ The audit uses the React application’s existing routes and test fixtures. It c
 
 The non-text contrast threshold is 3:1 for required UI boundaries and graphics. Wide data tables can scroll within their containers at narrow viewports. [Contrast criterion](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html) · [Reflow criterion](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html)
 
+## Checkpoint I+ review
+
+Four Chromium assertions reproduced missing keyboard or navigation affordances before the fixes. The registration heading now retains the shared focus outline when arriving from a keyboard CTA. Signing in or receiving approval focuses the first workspace heading when no other control has focus. Demo pagination transfers focus to the remaining enabled button at either boundary. The signed-out page also offers a direct Return home link.
+
+- Public coverage includes Home, Features, Architecture, Register and all six demo pages. The public suite checks reflow at 320, 768 and 1440 CSS pixels and runs Axe at both ends of that range. Additional local HTTPS checks included sign-in, sign-out and 404 pages. Each checked page had one main landmark and one first-level heading.
+- The auth suite checks protected pages and details, including form validation, conflict recovery, pending and missing-store messages, sign-out, and Settings. It exercises responsive dialogs, empty results, loading, failure and retry. The separate six-page sample scan does not establish coverage of every live data combination.
+- Demo and staff tables use labeled scroll regions when needed. Keyboard tests cover pagination, drawer and dialog dismissal, store changes and order details. Exact sales figures are available through a disclosure and table. The stock summary exposes text counts alongside the ring chart.
+
 ## Verification
 
 Run from `frontend/`.

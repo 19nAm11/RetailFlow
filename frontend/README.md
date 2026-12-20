@@ -18,7 +18,7 @@ npm ci
 npm run dev
 ```
 
-Open the Vite URL to browse the public site. No provider, account or running API is needed for Home, Features, Architecture, Live Demo or Get Started. The demo simulates a single reservation in browser memory. Get Started explains administrator provisioning. There is no public account creation endpoint.
+Open the Vite URL to browse the public site. No provider, account or running API is needed for Home, Features, Architecture, Live Demo or Get Started. The public demo uses only deterministic fictional fixtures and offers no write operations. Get Started explains [invitation-only enrollment](../docs/checkpoint-i-plus/registration-design.md). There is no public account creation endpoint.
 
 For a connected workspace, use the quickstart above or copy `.env.example` to `.env.local`, configure the OIDC settings and restart Vite. For the separate development fixture workspace at `/sample`, leave the three OIDC values empty and set `VITE_DEMO_MODE=true`. Production ignores this flag. It never enables access to `/app`. TypeScript, Vite and Vitest resolve `@/` from `src/`.
 
@@ -96,9 +96,15 @@ Use `.env.local` for machine-specific settings. Values prefixed with `VITE_` are
 | `npm run lint` / `npm run format` | ESLint with zero warnings allowed or Prettier formatting for the scaffold. |
 | `npm test` / `npm run test:watch` | Vitest once or in watch mode. |
 | `npx playwright install chromium --only-shell` | Install the headless browser required by the smoke test. |
-| `npm run test:e2e` | Test routes, navigation, order interactions, and OIDC behavior in Chromium. The auth tests intercept provider and account API responses. |
+| `npm run test:e2e` | Test public pages, registration, roles, session failures and staff workflows in Chromium. The auth tests intercept provider and account API responses. Both E2E Vite modes disable the development API proxy. |
 | `npm run build` | Type-check and produce the static build in `dist/`. |
 | `npm run preview` | Preview the built app locally after building. |
+
+### Checking identity and data boundaries
+
+The browser suite runs separate servers for anonymous fixtures and simulated OIDC. Tests wait on visible UI, responses or provider events. The registration journey starts at the demo, follows Sign Up, and verifies that only a bodyless onboarding request follows the account lookup. A viewer remains read-only despite conflicting provider role claims and URL parameters. A failed onboarding request requires explicit retry.
+
+For real Keycloak and PostgreSQL checks, follow the [local invitation and manager smoke instructions](../docs/local-sign-in.md). The scripts use the local TLS trust store and generated fictional identities. They verify pending store and administrator denials and approved manager access. The role grant transaction runs separately in isolated .NET integration tests.
 
 ## Dependencies
 
@@ -139,11 +145,24 @@ Keep a feature's route screens, endpoint adapters, query keys, forms, validators
 
 ## Routing and state
 
-One `createBrowserRouter` separates [public navigation](src/app/public/PublicLayout.tsx) from the guarded workspace. Public routes are `/`, `/features`, `/architecture`, `/demo`, `/login` and `/register`. Sign In loads the session adapter on demand. Missing or invalid provider configuration shows a local explanation. A failed discovery request leaves the public links usable. The callback and logout URLs remain `/auth/callback` and `/signed-out`.
+One `createBrowserRouter` separates [public navigation](src/app/public/PublicLayout.tsx) from the guarded workspace. Public routes include `/`, `/features`, `/architecture`, `/demo` and its five child pages, `/login` and `/register`. Sign In loads the session adapter on demand. Missing or invalid provider configuration shows a local explanation. A failed discovery request leaves the public links usable. The callback and logout URLs remain `/auth/callback` and `/signed-out`.
 
 The former `/sign-in` and `/overview` paths redirect to `/login` and `/app`. Existing feature links such as `/orders/:orderId` and `/inventory/movements` redirect to the same path under `/app` with safe filters. Replace old root dashboard bookmarks with `/app?store=…`. Public root URLs always open Home. Unknown paths and malformed resource IDs show the public 404 screen. A valid resource ID still requires authorization and can return an API-level missing-resource state.
 
-Vite development and preview serve the SPA with HTTP 404 for unknown document paths. A static deployment must configure its own fallback status. Serve the entry document for recognized paths and the same document with status 404 for unknown pages. Route API requests and assets separately. See the [audit and route checks](../docs/checkpoint-i-plus/frontend-auth-audit.md).
+Vite development and preview serve the SPA with HTTP 404 for unknown document paths. See the [audit and route checks](../docs/checkpoint-i-plus/frontend-auth-audit.md).
+
+### Public site and static hosting
+
+The [homepage](src/app/public/Home.tsx) includes an interactive, fictional week of store activity. Select Dashboard, Inventory, Orders or Analytics, change the store, or filter recent orders. The preview uses local state, the shared table and status badges. It does not import the session or query staff APIs. Available stock equals on hand minus reserved. The low-stock flag includes equality with the reorder threshold, matching [InventoryService](../src/RetailFlow.Application/Inventory/InventoryService.cs). The full read-only demo at `/demo` has a separate two-week dataset and dedicated pages for stores, products, inventory, orders and analytics. Try `/demo/inventory?store=DT01` for a scoped view. See the [demo architecture](../docs/checkpoint-i-plus/demo-architecture.md) and [acceptance checks](../docs/checkpoint-i-plus/demo-acceptance.md).
+
+The [Features](src/app/public/Features.tsx) and [Architecture](src/app/public/Architecture.tsx) pages load on demand. The architecture diagrams distinguish the [order transaction](../src/RetailFlow.Infrastructure/Persistence/PostgresOrderCreation.cs) from [Worker processing](../src/RetailFlow.Worker/Program.cs). See [messaging limits](../docs/messaging-reliability.md) and [sales calculations](../docs/sales-analytics.md).
+
+1. Set `VITE_PUBLIC_SITE_URL` to the intended public HTTPS origin before building to emit absolute Open Graph URLs and a share image. Leave it unset for local development. Titles, descriptions and indexing directives are included in the HTML either way. The client updates them on navigation. Only fixed route names enter metadata. Some link previews may omit the SVG image.
+2. Run `npm run build`. Serve the contents of `dist/` from the site root. The build emits separate HTML entry documents for public content, a generic `private.html` for authentication and staff paths, and `404.html`. They share the React assets. JavaScript is required for the interactive site.
+3. For Nginx, install [nginx.conf](nginx.conf) as `/etc/nginx/conf.d/default.conf` and mount the build at `/usr/share/nginx/html`. Put this static server behind an HTTPS gateway. Route the configured API prefix to the API first, then forward frontend traffic to Nginx. The example reserves `/api`. Adjust the exclusion if using a custom prefix. Avoid logging callback query strings at either layer.
+4. Keep the hosting routes aligned with [paths.ts](src/shared/auth/paths.ts). Direct requests to `/features` and `/app/orders` should return 200 with distinct metadata. The latter must be `noindex` and require sign-in. Unknown paths should return 404 with the recovery screen. Missing asset and API paths must never return the SPA. Indexing directives do not enforce access control.
+
+Run `npm run check` and `npm run test:e2e` for the public content, metadata, navigation, network isolation, keyboard, reflow and contrast regressions. The [browser tests](e2e/public.spec.ts) run against isolated Vite configurations. After building, run `npm run test:preview` to check the actual static documents and HTTP status codes.
 
 Use path parameters for store and resource identity. Use search parameters for shareable, non-sensitive filters, sort, and report bounds. Validate those values on entry and omit defaults consistently. Keep page cursors in query pagination state. Treat `nextCursor` as opaque and repeat the original filters, scope, sort, and limit on subsequent calls. Reset pages when those options change. Keep ephemeral UI state in components. Use a reducer for the cart with one active store at a time and an explicit discard decision before changing stores with a dirty cart. [API pagination](../docs/api-contract.md#pagination-filtering-and-sorting)
 
@@ -176,7 +195,7 @@ After an ambiguous confirm or cancel, read current order state before offering t
 
 The browser sends users to Keycloak or Auth0 for Authorization Code with PKCE `S256`, state, and nonce. RetailFlow keeps tokens in memory and uses tab-scoped session storage for the short-lived redirect transaction. The callback removes its parameters from the address bar before token exchange and restores an allowlisted workspace path after the account check. A reload or a new tab requires another authorization round trip. The provider can reuse its existing single sign-on session. [RetailFlow OIDC settings](../docs/oidc-authentication.md#environment-settings) · [Auth0 token storage](https://auth0.com/docs/secure/security-guidance/data-security/token-storage) · [Keycloak token storage](https://www.keycloak.org/securing-apps/javascript-adapter)
 
-The workspace gate waits for `GET /users/me` before mounting protected routes. An API `401` or access-token expiry clears the local session and offers sign-in again. An account-level `403` displays Access denied. An unavailable account service offers retry or sign-out. Sign-out clears local authentication before requesting provider sign-out and reports when that step cannot be confirmed. Outside the current tab, issued credentials remain subject to API revocation and expiry. [Permissions matrix](../docs/authorization.md#permissions-matrix) · [Sign-out configuration](../docs/oidc-authentication.md#browser-sign-in-and-api-validation)
+The workspace gate waits for `GET /users/me` before mounting protected routes. An API `401` or access-token expiry clears the local session and offers sign-in again. A foreground account `403` triggers one bodyless `POST /users/onboarding` to resolve invitation status. A second `403` displays Access denied. Verification, profile completion, pending approval and missing store access each have dedicated guidance. Settings lists effective roles and links to Keycloak for profile and password changes. The provider handles password recovery. An unavailable account service offers retry or sign-out. Sign-out clears local authentication before requesting provider sign-out and reports when that step cannot be confirmed. Outside the current tab, issued credentials remain subject to API revocation and expiry. [Permissions matrix](../docs/authorization.md#permissions-matrix) · [Sign-out configuration](../docs/oidc-authentication.md#browser-sign-in-and-api-validation)
 
 ## Error, loading, and UI conventions
 

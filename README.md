@@ -4,6 +4,14 @@ RetailFlow is an inventory and order management platform for a fictional retail 
 
 [Run locally](#run-locally) · [API contract](docs/api-contract.md) · [Database](docs/database.md) · [Reliability matrix](docs/messaging-reliability.md) · [Documentation index](docs/README.md)
 
+## Explore RetailFlow
+
+With the local HTTPS server running, visit [Home](https://localhost:5173/), [Features](https://localhost:5173/features), [Architecture](https://localhost:5173/architecture) or the [interactive demo](https://localhost:5173/demo). The public demo uses fictional stores, products, stock, orders and sales. It works without an identity provider or API.
+
+[Get Started](https://localhost:5173/register) explains invitation-only enrollment. Keycloak handles email verification, profile completion and password recovery. An invited user waits for an MFA-authorized administrator to grant store access. Follow the [local invitation walkthrough](docs/local-sign-in.md#invite-a-development-user) for development accounts and the private Mailpit inbox.
+
+See the [Checkpoint I+ requirements and results](docs/checkpoint-i-plus/final-acceptance.md), [security audit](docs/checkpoint-i-plus/security-audit.md) and [PostgreSQL concurrency evidence](docs/checkpoint-i-plus/backend-regression.md).
+
 ## What you can do
 
 | Area | Implemented workflow |
@@ -21,7 +29,10 @@ RetailFlow keeps business rules in one modular application with two independentl
 
 ```mermaid
 flowchart LR
-    UI[React staff dashboard] -->|Authorization code + PKCE| IDP[OIDC provider]
+    Visitor[Public website] --> Demo[Read-only demo]
+    Demo --> Fixtures[Fictional data in the browser]
+    Visitor -->|Sign in| UI[React staff dashboard]
+    UI -->|Authorization code + PKCE| IDP[OIDC provider]
     UI -->|Authenticated HTTP| API[ASP.NET Core API]
     API -->|Discovery and signing keys| IDP
     API -->|Transactions and reports| DB[(PostgreSQL)]
@@ -74,7 +85,7 @@ The Worker leases outbox rows and publishes the original event IDs with RabbitMQ
 
 Use Windows with PowerShell 7.3+, Docker Desktop running Linux containers, Node.js 24 and a .NET 10 SDK compatible with [global.json](global.json). Use a patched .NET 10 runtime, at least 10.0.16 for [CVE-2026-128145](https://github.com/advisories/GHSA-jhxf-6qff-p2jg). Keep this development stack on loopback.
 
-From the repository root, install dependencies and initialize the local services. Setup generates local credentials, uses a trusted localhost development certificate, applies migrations and seeds fictional access records. Windows may prompt for certificate trust.
+From the repository root, install dependencies and initialize the local services. Setup generates local credentials, configures local Keycloak and Mailpit, uses a trusted localhost development certificate, applies migrations and seeds fictional access records. Windows may prompt for certificate trust.
 
 ```powershell
 dotnet restore RetailFlow.slnx --locked-mode
@@ -90,9 +101,19 @@ pwsh -NoProfile -File scripts/local-auth.ps1 Worker
 pwsh -NoProfile -File scripts/local-auth.ps1 Web
 ```
 
-Browse the [public site](https://localhost:5173) and [interactive reservation demo](https://localhost:5173/demo) without signing in. For the [protected workspace](https://localhost:5173/app), sign in as `demo-manager` with the generated password on line two of the ignored `secrets/local-auth/manager-login.txt`, and select **Demo North**. Products, inventory and sales start empty. Follow the [sign-in guide](docs/local-sign-in.md) for Admin MFA enrollment, troubleshooting and shutdown.
+Browse the [public site](https://localhost:5173) and [read-only retail demo](https://localhost:5173/demo) without signing in. For the [protected workspace](https://localhost:5173/app), sign in as `demo-manager` with the generated password on line two of the ignored `secrets/local-auth/manager-login.txt`, and select **Demo North**. Products, inventory and sales start empty. Follow the [sign-in guide](docs/local-sign-in.md) for Admin MFA enrollment, troubleshooting and shutdown.
 
 Vite proxies `/api/v1` to the [loopback API](http://127.0.0.1:5080/health/ready). [Keycloak discovery](https://localhost:8443/realms/retailflow-dev/.well-known/openid-configuration) uses HTTPS. PostgreSQL listens locally on port 15432 and RabbitMQ on 5672. Redis is optional. Never put credentials in Vite variables or commit generated settings. See [configuration](docs/local-configuration.md).
+
+### Try the invitation workflow
+
+Use a fresh fictional username each time. From the repository root, run the invitation helper after Setup.
+
+```powershell
+pwsh -NoProfile -File scripts/local-auth.ps1 Invite -Username invite-visitor
+```
+
+Open [Mailpit](http://127.0.0.1:8025/) using the ignored `secrets/local-auth/mailpit-auth` file. Complete the emailed actions at Keycloak and return to [registration](https://localhost:5173/register) to sign in. The account remains pending until an MFA-authorized administrator [assigns a store role](docs/checkpoint-i-plus/registration-design.md#enrollment-lifecycle). Use **Check access** after approval. Settings shows current roles and links to the provider for profile and password changes. Keep the development inbox private.
 
 ## Verify a checkout
 
@@ -110,20 +131,21 @@ The script runs `dotnet test`, checks TRX outcomes and requires passing integrat
 Set-Location frontend
 npm.cmd run check
 npm.cmd run build
+npm.cmd run test:preview
 npx.cmd playwright install chromium
 npm.cmd run test:e2e
 # With the local sign-in stack running
 node --use-system-ca scripts/smoke-local-auth.cjs
 ```
 
-The frontend checks include ESLint, Prettier, TypeScript and Vitest. Playwright covers responsive navigation, accessibility and simulated API and identity scenarios. The separate smoke test uses the actual local identity provider and API. See the [integration review](docs/frontend-integration-review.md) and [accessibility review](frontend/ACCESSIBILITY.md).
+The frontend checks include ESLint, Prettier, TypeScript and Vitest. Playwright covers responsive navigation, accessibility and simulated API and identity scenarios. The manager smoke test uses the actual local identity provider and API. The [invitation smoke test](docs/local-sign-in.md#invite-a-development-user) separately verifies recovery, pending status and denials with a fresh fictional user. See the [integration review](docs/frontend-integration-review.md) and [accessibility review](frontend/ACCESSIBILITY.md).
 
 ## Limitations and next steps
 
 - Account and membership administration and reorder-threshold editing are API-only. The live orders page lacks CSV export.
 - Combined analytics accepts up to 100 stores. Changes from other sessions appear on subsequent reads or refresh. The UI has no push updates.
 - Local tests do not establish production availability, multi-node broker recovery or complete assistive-technology coverage. Future work includes deployment hardening, operational recovery drills and broader browser testing.
-- The [backlog](docs/implementation-backlog.md) describes intended scope. The [Checkpoint I+ Phase 1 audit](docs/checkpoint-i-plus/frontend-auth-audit.md) covers public and protected routing after P129. The project has no production release.
+- The [backlog](docs/implementation-backlog.md) describes intended scope. [Project status](docs/PROJECT_STATUS.md) distinguishes local verification from published work. The project has no production release.
 
 ## Contributing and license
 

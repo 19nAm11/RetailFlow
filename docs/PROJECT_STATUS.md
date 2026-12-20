@@ -1,5 +1,35 @@
 # RetailFlow project status
 
+## Checkpoint I+ publication scope
+
+[Pull request #1](https://github.com/19nAm11/RetailFlow/pull/1) published I+01–I+04 at `5c8671f`. The remaining I+05–I+25 work covers the public site, read-only demo, invitation-only onboarding, security and accessibility changes, tests and documentation. The sections below describe each phase at its local acceptance point.
+
+## Checkpoint I+ · Final local acceptance (I+21–I+25)
+
+**PASS locally, 2026-12-20.** The [requirements matrix](checkpoint-i-plus/final-acceptance.md) records the final review of I+01–I+25. The [security audit](checkpoint-i-plus/security-audit.md) covers anonymous API denial, registration controls, store isolation, redirect cleanup and development CORS. The [accessibility guide](../frontend/ACCESSIBILITY.md) records the keyboard focus, pagination and logout fixes.
+
+Both full backend runs passed 486 integration and 96 unit tests. The final frontend run passed 143 Vitest tests and 86 Chromium tests. Release build, lint, formatting, strict TypeScript, production build, 21 preview checks and both local provider smoke flows passed. The [reservation burst](checkpoint-i-plus/backend-regression.md) twice produced 100 reservations, 400 insufficient-stock conflicts and zero overselling from 500 attempts against 100 units.
+
+Registration remains invitation-only. A real local user completed hosted setup and recovery and reached pending approval. An existing manager exercised the authorized workspace. The MFA approval transition was verified in isolated tests. External mail, hosted infrastructure and assistive-technology speech output remain unverified.
+
+## Checkpoint I+ · Phase 4 (I+15–I+20)
+
+Implemented locally. [Controlled registration](checkpoint-i-plus/registration-design.md) uses administrator-issued Keycloak invitations. A verified identity can create only a pending account. An MFA-authorized administrator approves store access through the existing membership API. [Development instructions](local-sign-in.md#invite-a-development-user) cover Mailpit, recovery and live checks.
+
+Local verification passed 483 .NET integration tests, 96 .NET unit tests, 142 frontend tests and 82 Chromium tests, plus formatting, lint, type checks, build and preview checks. The live Keycloak and Mailpit checks covered invitation, profile completion, password recovery, pending denial and logout. The manager check opened Settings and the provider account console. PostgreSQL tests verified the MFA approval transition without granting a real user access.
+
+## Checkpoint I+ · Phase 3 (I+10–I+14)
+
+Implemented and verified locally. The [anonymous demo](checkpoint-i-plus/demo-architecture.md) provides a read-only dashboard, store directory, catalog, inventory, order history and sales analytics. The fictional snapshot replaces the previous reservation simulator. The [acceptance report](checkpoint-i-plus/demo-acceptance.md) records dataset reconciliation, anonymous network checks, direct navigation, accessibility and hosting verification.
+
+## Checkpoint I+ · Phase 2 (I+05–I+09)
+
+Implemented locally. The homepage includes an interactive fictional dashboard with store switching, inventory, order filtering and analytics. The Features and Architecture pages explain the implemented workflows and their limits. Visitors can explore the demo without an account. Live business data remains behind the protected workspace.
+
+The [public site and hosting guide](../frontend/README.md#public-site-and-static-hosting) covers metadata, private-route indexing controls and the Nginx fallback.
+
+Local verification passed ESLint, Prettier, TypeScript, the production build, 131 Vitest tests, 71 Chromium tests and 14 built-site route checks. The browser suite checks reflow at 320, 768 and 1440 pixels and runs automated accessibility checks at the smallest and largest widths. A local HTTPS check loaded all five public content pages without business or identity discovery requests. A temporary Nginx container verified direct links, private metadata, 404 responses and API and asset exclusions.
+
 ## Checkpoint I+ · Phase 1 (I+01–I+04)
 
 **Implementation complete.** Published on [`codex/checkpoint-i-plus-phase-1`](https://github.com/19nAm11/RetailFlow/tree/codex/checkpoint-i-plus-phase-1) through [pull request #1](https://github.com/19nAm11/RetailFlow/pull/1) targeting `main`. The [PR checks](https://github.com/19nAm11/RetailFlow/pull/1/checks) show the result for the latest revision. The PR timeline records the merge decision and resulting commit.
@@ -33,4 +63,4 @@ The [GitHub Actions workflow](../.github/workflows/ci.yml) runs locked restore, 
 
 Two [CI attempts on the documentation revision](https://github.com/19nAm11/RetailFlow/actions/runs/50448502035) failed when the test factory accessed disposed services during invalid API startup. The tests now own the in-memory host through the validation and redaction assertions. A separate test starts the real API entry point and verifies that it loads the required options before the first request. Production startup, authorization and CI settings are unchanged.
 
-Phase 1 ends at I+04. I+05 is outside this publication.
+The first pull request covered I+01–I+04.
