@@ -2,6 +2,8 @@
 
 ## Checkpoint J · Automated testing and quality assurance
 
+**Published on GitHub.** [PR #4](https://github.com/19nAm11/RetailFlow/pull/4) merged at [`6498e84`](https://github.com/19nAm11/RetailFlow/commit/6498e843c732ca3328afb09370739ecd3ada46ae) on 23 December 2026 UTC after [all three checks passed](https://github.com/19nAm11/RetailFlow/actions/runs/51206606884). The hosted results matched the local suite. The [publication report](checkpoint-j-github-publication-report.md) records the source commits, remote tree verification and remaining release work.
+
 **Local verification passed on 22 December 2026.** The [acceptance report](checkpoint-j-acceptance-report.md) maps P130–P149 to code, execution results and open release criteria. All 936 counted tests passed with zero failures or skips. Across three trials, exactly 100 of 500 requests reserved stock each time. PostgreSQL recorded zero overselling.
 
 The [test strategy](testing-strategy.md), [quality gates](quality-gates.md) and [fault procedures](fault-injection.md) describe ongoing checks. Production acceptance still requires hosted identity and deployment verification, the full timed broker drill and a deployed performance run.
