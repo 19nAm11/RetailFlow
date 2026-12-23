@@ -1,5 +1,21 @@
 # RetailFlow HTTP integration tests
 
+## Scope and regression checks
+
+[ApiSurface.cs](../tests/RetailFlow.IntegrationTests/ApiSurface.cs) lists the 44 production method and path pairs. [HealthAndOpenApiTests](../tests/RetailFlow.IntegrationTests/HealthAndOpenApiTests.cs) compares them with the production endpoint registry, including each policy and request body declaration. It separately checks that local `/openapi/v1.json` lists the same operations, request body presence and primary success codes. A route addition, removal or verb change requires review.
+
+- **Authentication** covers all 40 protected operations. Missing or invalid bearer credentials return `401` with a Bearer challenge. A disabled fixture account receives `403`. The [HTTP permission matrix](authorization.md#http-permission-tests) lists expected responses by identity, role and store scope.
+- **Health** covers public `GET /health/live` and `GET /api/v1/health/live`, plus peer-restricted `GET /health/ready` and `GET /api/v1/health/ready`. Healthy responses expose only `status`. Readiness failures cover forbidden peers and unavailable dependencies.
+- **Invitations** use `POST /api/v1/users/onboarding` with an external identity. [UserProvisioningTests](../tests/RetailFlow.IntegrationTests/UserProvisioningTests.cs) checks the single-field `200` response for `verifyEmail`, `completeProfile` and `pending`, rejected inputs, invite restrictions and `429 rate-limit-exceeded`.
+- **Successful requests** use [independent JSON expectations](../tests/RetailFlow.IntegrationTests/WireDto.cs) for exact field names, nested DTOs, nullability, IDs, UTC timestamps and decimal USD amounts on seeded responses. [Live requests](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.SuccessContracts.cs) follow creation locations, check replay headers and verify empty `204` responses. Created timestamps are compared at PostgreSQL microsecond precision.
+- **Pagination** walks all nine cursor collections with `limit=1`, compares each row in order with a seeded single-page read at `limit=100`, and requires a final null cursor. Invalid cursors, limits outside 1–100, repeated limits and unknown options are rejected.
+- **Rejected requests** exercise [all ten JSON operations](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.ErrorContracts.cs) with truncated JSON, duplicate properties, unknown fields and unsupported media types. Bodyless business routes reject unexpected bodies. Other cases include `405` with `Allow`, duplicate identities, SKUs and store codes, missing resources, invalid quantities and unsupported analytics parameters. Rejected writes are checked against persisted state.
+- **Common headers and errors** use [HttpContract](../tests/RetailFlow.IntegrationTests/HttpContract.cs) to check media type, no-store and correlation UUIDs, plus Problem Details status, code, type, title, detail, instance and the structure of field errors when present.
+
+When changing a route, update the operation list and supply live success and rejection cases. Exact response fields deliberately flag additions for review. These are in-process HTTP samples. They do not establish full schema compatibility with every client or test reverse-proxy behavior.
+
+## Accounts, catalog and store scope
+
 The live route matrix exercises the real ASP.NET Core endpoints with signed fixture access tokens and PostgreSQL. In the role columns, **Store member** covers Manager, Associate, and Viewer accounts assigned to the requested store. **Account only** covers an unassigned account and a global Admin session without MFA or a store assignment.
 
 | Method and path under `/api/v1` | Admin with MFA | Store member | Account only | Additional coverage |
@@ -39,8 +55,11 @@ Every row also exercises anonymous `401`, unknown and disabled local accounts `4
 | `GET /inventory/movements` | Store, product, order ID, type, and time filters, deactivated product history, safe actor details, original correlation ID, stable ordering across timestamp ties, cursor scope, and store audit permissions |
 | `PATCH /inventory/{storeId}/{productId}/reorder-threshold` | Manager and active-store requirements, cross-store denial, missing balances, invalid thresholds, updates to a balance with a reservation, and recovery after a lost commit acknowledgment or explicit PostgreSQL rollback |
 | `GET /inventory/low-stock` | Inclusive boundary, zero thresholds, reservation-driven availability, recorded balances and inactive products, filtering, pagination, and store scope |
+| `GET /inventory/replenishment` | Store filtering, cursor isolation, physical and reserved shortfalls, suggested quantity and zero thresholds |
 
 Inventory error contract tests cover the Problem Details media type, stable `code` and `type`, correlation header and `instance`, authorization before other scoped validation, malformed JSON and request limits, scoped missing resources, insufficient stock, and rollback of stale balance writes.
+
+The [PostgreSQL stock audit checks](testing-strategy.md#postgresql-stock-audit-checks) reconcile balances with pending order lines and check each movement before and after receipts, corrections and order transitions. They include a forced rollback on the second expiry release and simultaneous corrections against reserved stock.
 
 The adjustment audit test races a receipt and positive and negative corrections against a stock rejection and a deferred PostgreSQL commit failure. It matches each successful response to one movement and outbox event, reconciles the movement snapshots to the final balance, and verifies the same history through the paginated API. Separate tests verify that both adjustment kinds retain a single movement after an automatic retry and that legacy rows keep their original snapshots. [Reconciliation and historical limits](database.md#reconciling-physical-stock-adjustments)
 
@@ -63,12 +82,52 @@ The same matrix exercises missing and invalid tokens (`401`) and unknown or disa
 
 The lifecycle test compares detail, scoped detail, status-filtered lists, event history, and reporting after confirmation, cancellation, and expiration. Expiration runs through the production expiry command against PostgreSQL with a controlled database clock. Snapshot comparisons verify that rejected requests and replays leave orders, items, inventory, reservations, movements, history, outbox, and idempotency records unchanged. Multi-item tests also force failures on later cart items and at intermediate transaction stages to verify rollback.
 
+The [terminal race matrix](order-closure-concurrency.md#five-terminal-races) exercises conflicting actions, duplicate confirmations, duplicate cancellations and each action against expiry. Two successful responses to the same action must agree on the order and closure time. Every race must leave one terminal history entry, one terminal outbox event and one terminal movement per SKU.
+
+### Order creation idempotency and recovery
+
+The [order contract](api-contract.md#idempotency-and-correlation-headers) binds a successful create to its authenticated actor and case-sensitive key. The [HTTP tests](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.OrderIdempotency.cs) submit two lines for two and three units. Each SKU starts with ten on hand.
+
+| Request or failure | Required HTTP result | PostgreSQL evidence |
+| --- | --- | --- |
+| No key | `400 invalid-idempotency-key` with an `idempotencyKey` field error | No claim or business writes |
+| First valid submission | `201` and `Idempotency-Replayed: false` | One completed binding with original status 201 and order ID |
+| Identical body or reversed line order | `200` and `Idempotency-Replayed: true` | Original order and expiry, no additional holds or events |
+| Different quantity, product or authorized store with the same actor and key | `409 idempotency-conflict` | Original binding remains usable, including after a same-price product substitution |
+| Ten simultaneous identical submissions | One `201` and nine `200` responses sharing the same order and location | Nine waiters block on the claim while the first transaction holds the key |
+| First claimant fails while duplicates wait | Stock rejection or injected server failure for the first request, one successful creator among the waiters | Failed work rolls back, the winning request binds the key once |
+| HTTP disconnect with a processing claim | Client receives no status. Retry after host restart returns `201` | Staged order, claim, holds, movements and outbox row roll back together |
+| HTTP disconnect after commit | Client receives no status. Retry after host restart returns `200` | The completed binding and full committed snapshot remain unchanged |
+| Replay after a terminal action | `200` with the current authorized order status | [Order history](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.OrderEventHistory.cs) and stock remain unchanged |
+
+Successful responses must contain the original scoped `Location`. Each attempt has its own correlation ID. Errors omit both location and replay headers. The tests verify one order, one completed key, one history entry, one outbox event, two reservation links and two reserve movements. The resulting balances are ten on hand with two and three reserved respectively.
+
+[Disconnect tests](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.OrderDisconnect.cs) use Kestrel on an ephemeral loopback port. EF interceptors pause a request either while its claim is still processing or immediately after the transaction commits. The HTTP client cancels the request and the test waits for server-side cancellation. A separate database connection checks visibility. A fresh API host then uses the same PostgreSQL database, identity, key and cart. These tests cover controlled client disconnects and host restarts. They do not simulate an operating-system crash or proxy retries. [Persistence tests](../tests/RetailFlow.IntegrationTests/IdempotencyPersistenceTests.cs) separately verify that PostgreSQL prevents a processing claim from committing.
+
+Run the focused cases with Docker available and `RETAILFLOW_TEST_POSTGRES` unset.
+
+```powershell
+dotnet test tests/RetailFlow.IntegrationTests -c Release --filter 'FullyQualifiedName~SameOrderKeyRecoversAcrossHttpDisconnect|FullyQualifiedName~SameKeyReplaysIdenticalBody|FullyQualifiedName~TenByteIdentical|FullyQualifiedName~TenConcurrentOrdersWithTheSameKey|FullyQualifiedName~CreateOrderReturnsCommittedDetails|FullyQualifiedName~OrderKeyBelongsToTheCaller|FullyQualifiedName~CreateOrderValidatesTheLiveRequest|FullyQualifiedName~OrderCreationRecoversAnUncertainCommit|FullyQualifiedName~PostgreSqlRejectsCommittingAnIncompleteClaim'
+```
+
+## Analytics reads
+
+| Method and path under `/api/v1` | Coverage |
+| --- | --- |
+| `GET /analytics/sales` | Confirmed totals and counts in a UTC confirmation window |
+| `GET /analytics/top-products` | Confirmed quantities and historical revenue, bounded limits and deterministic ties |
+| `GET /analytics/daily-orders` | UTC creation dates and current order status counts |
+| `GET /analytics/daily-sales` | UTC confirmation dates, sales, order counts and empty dates |
+| `GET /analytics/operations` | Active reservations, low-stock row fields and overflow flag |
+
+All five reads check a valid store selection, an unknown option and repeated `storeIds` parameters.
+
 ## Verification
 
 Run the live matrix and its supporting suites with the default Testcontainers PostgreSQL fixture. Each database test creates and migrates a disposable database. The fixture also accepts a disposable PostgreSQL server through `RETAILFLOW_TEST_POSTGRES`. [PostgreSQL test setup](ef-core.md#postgresql-tests)
 
 ```powershell
-dotnet test tests/RetailFlow.IntegrationTests/RetailFlow.IntegrationTests.csproj --filter 'FullyQualifiedName~AccessPolicyTests|FullyQualifiedName~UserProvisioningTests|FullyQualifiedName~JwtAuthenticationTests|FullyQualifiedName~StoreReadApiTests|FullyQualifiedName~StoreCreationTests|FullyQualifiedName~StoreLifecycleTests|FullyQualifiedName~ProductApiTests'
+dotnet test tests/RetailFlow.IntegrationTests/RetailFlow.IntegrationTests.csproj --filter 'FullyQualifiedName~HealthAndOpenApiTests|FullyQualifiedName~AccessPolicyTests|FullyQualifiedName~UserProvisioningTests|FullyQualifiedName~JwtAuthenticationTests|FullyQualifiedName~StoreReadApiTests|FullyQualifiedName~StoreCreationTests|FullyQualifiedName~StoreLifecycleTests|FullyQualifiedName~ProductApiTests'
 ```
 
 Run the full integration suite to include hosted expiration, deadline races, and high-contention reservation tests alongside the HTTP matrix.

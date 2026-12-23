@@ -3,14 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using RetailFlow.Application.Access;
@@ -198,18 +191,26 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
         Assert.All(new[] { disabled, wrongClient, wrongGroup, noInvite }, r => Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode));
         using var payload = await api.AcceptAsync("guest", ct, body: new { isAdmin = true, identitySubject = "other", memberships = new[] { "manager" } });
         using var query = await api.AcceptAsync("guest", ct, query: "?role=admin");
-        Assert.Equal(HttpStatusCode.BadRequest, payload.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, query.StatusCode);
+        await HttpContract.ProblemAsync(payload, HttpStatusCode.BadRequest, ct);
+        await HttpContract.ProblemAsync(query, HttpStatusCode.BadRequest, ct);
         using var unverified = await api.AcceptAsync("guest", ct, verified: false);
         using var stringValue = await api.AcceptAsync("guest", ct, verified: "true");
         using var incomplete = await api.AcceptAsync("guest", ct, givenName: " ");
-        Assert.Contains("verifyEmail", await unverified.Content.ReadAsStringAsync(ct));
-        Assert.Contains("verifyEmail", await stringValue.Content.ReadAsStringAsync(ct));
-        Assert.Contains("completeProfile", await incomplete.Content.ReadAsStringAsync(ct));
+        await AssertOnboardingAsync(unverified, "verifyEmail", ct);
+        await AssertOnboardingAsync(stringValue, "verifyEmail", ct);
+        await AssertOnboardingAsync(incomplete, "completeProfile", ct);
         Assert.Single(await db.UserAccounts.ToListAsync(ct));
         Assert.Empty(await db.PendingAccess.ToListAsync(ct));
         Assert.Empty(await db.AccessAudit.ToListAsync(ct));
     }, invitations: true);
+
+    private static async Task AssertOnboardingAsync(HttpResponseMessage response, string status, CancellationToken ct)
+    {
+        var body = await HttpContract.SuccessAsync(response, HttpStatusCode.OK, ct);
+        var property = Assert.Single(body.EnumerateObject());
+        Assert.Equal("status", property.Name);
+        Assert.Equal(status, property.Value.GetString());
+    }
 
     [Fact]
     public Task RepeatedOnboardingAttemptsAreLimitedPerAuthenticatedSubject() => RunAsync(async (db, api, ct) =>
@@ -220,7 +221,7 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         }
         using var limited = await api.AcceptAsync("guest", ct);
-        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        await HttpContract.ProblemAsync(limited, HttpStatusCode.TooManyRequests, ct, "rate-limit-exceeded");
         using var independent = await api.AcceptAsync("other", ct, verified: false);
         Assert.Equal(HttpStatusCode.OK, independent.StatusCode);
         Assert.Empty(await db.UserAccounts.ToListAsync(ct));
@@ -239,9 +240,7 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
         {
             using (response)
             {
-                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                Assert.True(response.Headers.CacheControl?.NoStore);
-                Assert.Contains("pending", await response.Content.ReadAsStringAsync(ct));
+                await AssertOnboardingAsync(response, "pending", ct);
             }
         }
         var guest = await db.UserAccounts.SingleAsync(row => row.IdentitySubject == "guest", ct);
@@ -289,33 +288,15 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
     }, invitations: true);
 
     private Task RunAsync(Func<RetailFlowDbContext, UserApi, CancellationToken, Task> test, bool useMfaTimestamp = false, bool invitations = false) =>
-        database.RunAsync(async (options, ct) =>
+        database.RunMigratedAsync(async (db, ct) =>
         {
-            await using var db = new RetailFlowDbContext(options);
-            await db.Database.MigrateAsync(ct);
-            using var signingKey = RSA.Create(2048);
-            using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment(Environments.Production);
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.Sources.Clear();
-                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        ["Database:ConnectionString"] = db.Database.GetConnectionString(),
-                        ["Authentication:Authority"] = Issuer,
-                        ["Authentication:Audience"] = Audience,
-                        ["Authentication:InvitationClientId"] = invitations ? "test-web" : null,
-                        ["Authentication:AdminMfaAcr"] = useMfaTimestamp ? null : AdminAcr,
-                        ["Authentication:AdminMfaTimestampClaim"] = useMfaTimestamp ? MfaTimestampClaim : null
-                    });
-                });
-                builder.ConfigureTestServices(services =>
-                    services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, bearer =>
-                        bearer.BackchannelHttpHandler = new OidcTestBackchannel(Issuer, Issuer, KeyId, signingKey.ExportParameters(false))));
-            });
+            using var rsa = RSA.Create(2048);
+            var signingKey = new RsaSecurityKey(rsa) { KeyId = KeyId };
+            await using var factory = new PostgreSqlApiFactory(db, Issuer, Audience, signingKey,
+                useMfaTimestamp ? null : AdminAcr, mfaTimestampClaim: useMfaTimestamp ? MfaTimestampClaim : null,
+                invitationClientId: invitations ? "test-web" : null);
             using var client = factory.CreateClient();
-            await test(db, new UserApi(client, new RsaSecurityKey(signingKey) { KeyId = KeyId }), ct);
+            await test(db, new UserApi(client, signingKey), ct);
         });
 
     private static async Task<string?> AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string code, CancellationToken ct)
@@ -329,7 +310,7 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
 
     private static UserAccount User(string subject, bool admin = false, bool disabled = false, string issuer = Issuer) => new()
     {
-        Id = Guid.NewGuid(),
+        Id = SeedId.User(issuer, subject),
         IdentityIssuer = issuer,
         IdentitySubject = subject,
         CreatedAt = CreatedAt,
@@ -337,7 +318,7 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
         DisabledAt = disabled ? CreatedAt : null
     };
 
-    private static Store MakeStore(string code) => new(Guid.NewGuid(), code, code, "Tampa", "FL", "US", CreatedAt);
+    private static Store MakeStore(string code) => new(SeedId.Store(code), code, code, "Tampa", "FL", "US", CreatedAt);
 
     private static StoreMembership Grant(UserAccount user, Store store, string role) => new()
     {

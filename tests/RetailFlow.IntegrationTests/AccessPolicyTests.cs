@@ -3,19 +3,13 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using RetailFlow.Application.Access;
@@ -59,7 +53,7 @@ public sealed partial class AccessPolicyTests(PostgreSqlTestDatabase database, I
     });
 
     [Fact]
-    public Task EveryRoleMatchesThePermissionMatrix() => RunAsync(async (db, api, ct) =>
+    public Task EveryRoleMatchesThePermissionMatrix() => RunWithPolicyProbesAsync(async (db, api, ct) =>
     {
         var store = MakeStore("NORTH");
         var admin = User("admin", isAdmin: true);
@@ -101,7 +95,7 @@ public sealed partial class AccessPolicyTests(PostgreSqlTestDatabase database, I
     });
 
     [Fact]
-    public Task RequestsMustUseAnAuthorizedRouteStoreAndRevocationTakesEffectOnTheSameToken() => RunAsync(async (db, api, ct) =>
+    public Task RequestsMustUseAnAuthorizedRouteStoreAndRevocationTakesEffectOnTheSameToken() => RunWithPolicyProbesAsync(async (db, api, ct) =>
     {
         var store = MakeStore("NORTH");
         var other = MakeStore("SOUTH");
@@ -125,7 +119,7 @@ public sealed partial class AccessPolicyTests(PostgreSqlTestDatabase database, I
     });
 
     [Fact]
-    public Task AdminMfaControlsGlobalAccessWhileStaffWritesRequireAnActiveAssignment() => RunAsync(async (db, api, ct) =>
+    public Task AdminMfaControlsGlobalAccessWhileStaffWritesRequireAnActiveAssignment() => RunWithPolicyProbesAsync(async (db, api, ct) =>
     {
         var active = MakeStore("NORTH");
         var unassigned = MakeStore("SOUTH");
@@ -154,7 +148,7 @@ public sealed partial class AccessPolicyTests(PostgreSqlTestDatabase database, I
     });
 
     [Fact]
-    public Task UnauthenticatedUnknownAndDisabledAccountsCannotUseProtectedPolicies() => RunAsync(async (db, api, ct) =>
+    public Task UnauthenticatedUnknownAndDisabledAccountsCannotUseProtectedPolicies() => RunWithPolicyProbesAsync(async (db, api, ct) =>
     {
         var store = MakeStore("NORTH");
         var disabled = User("disabled-admin", isAdmin: true, disabled: true);
@@ -259,11 +253,11 @@ public sealed partial class AccessPolicyTests(PostgreSqlTestDatabase database, I
         var south = MakeStore("SOUTH");
         var staff = User("associate");
         var otherStaff = User("south-associate");
-        var product = new Product(Guid.NewGuid(), "SKU-01", "Product", null, 1m, CreatedAt);
+        var product = new Product(SeedId.Product("SKU-01"), "SKU-01", "Product", null, 1m, CreatedAt);
         var northInventory = new InventoryBalance(north.Id, product.Id, CreatedAt, onHand: 6, reserved: 1);
         var southInventory = new InventoryBalance(south.Id, product.Id, CreatedAt, onHand: 21, reserved: 1);
-        var northOrder = new Order(Guid.NewGuid(), north.Id, staff.Id, CreatedAt, CreatedAt.AddMinutes(15), [new OrderItem(product.Id, 1, 1m)]);
-        var southOrder = new Order(Guid.NewGuid(), south.Id, otherStaff.Id, CreatedAt, CreatedAt.AddMinutes(15), [new OrderItem(product.Id, 1, 1m)]);
+        var northOrder = new Order(SeedId.Order("north"), north.Id, staff.Id, CreatedAt, CreatedAt.AddMinutes(15), [new OrderItem(product.Id, 1, 1m)]);
+        var southOrder = new Order(SeedId.Order("south"), south.Id, otherStaff.Id, CreatedAt, CreatedAt.AddMinutes(15), [new OrderItem(product.Id, 1, 1m)]);
         db.AddRange(north, south, staff, otherStaff, product, Membership(staff, north, StoreRoles.Associate),
             Membership(otherStaff, south, StoreRoles.Associate), northInventory, southInventory, northOrder, southOrder,
             new StockReservation(northOrder, northInventory), new StockReservation(southOrder, southInventory));
@@ -273,49 +267,31 @@ public sealed partial class AccessPolicyTests(PostgreSqlTestDatabase database, I
 
     private sealed record StoreResources(Store North, Store South, UserAccount Staff, Product Product, Order NorthOrder, Order SouthOrder);
 
+    private Task RunWithPolicyProbesAsync(Func<RetailFlowDbContext, PolicyApi, CancellationToken, Task> test) =>
+        RunAsync(test, configureServices: services => services.AddSingleton<IStartupFilter, PolicyEndpointFilter>());
+
     private Task RunAsync(Func<RetailFlowDbContext, PolicyApi, CancellationToken, Task> test, IInterceptor? interceptor = null,
         int? maxPoolSize = null, TimeSpan? testTimeout = null, Action<IServiceCollection>? configureServices = null) =>
-        database.RunAsync(async (options, ct) =>
+        database.RunMigratedAsync(async (db, ct) =>
         {
-            await using var db = new RetailFlowDbContext(options);
-            await db.Database.MigrateAsync(ct);
-            using var signingKey = RSA.Create(2048);
-            using var host = new WebApplicationFactory<Program>();
-            using var factory = host.WithWebHostBuilder(builder =>
+            using var rsa = RSA.Create(2048);
+            var signingKey = new RsaSecurityKey(rsa) { KeyId = KeyId };
+            await using var factory = new PostgreSqlApiFactory(db, Issuer, Audience, signingKey, AdminAcr, configureServices: services =>
             {
-                builder.UseEnvironment(Environments.Production);
-                builder.ConfigureAppConfiguration((_, configuration) =>
+                if (interceptor is not null)
                 {
-                    configuration.Sources.Clear();
-                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        ["Database:ConnectionString"] = db.Database.GetConnectionString(),
-                        ["Authentication:Authority"] = Issuer,
-                        ["Authentication:Audience"] = Audience,
-                        ["Authentication:AdminMfaAcr"] = AdminAcr
-                    });
-                });
-                builder.ConfigureTestServices(services =>
-                {
-                    services.AddDataProtection().UseEphemeralDataProtectionProvider();
-                    services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, bearer =>
-                        bearer.BackchannelHttpHandler = new OidcTestBackchannel(Issuer, Issuer, KeyId, signingKey.ExportParameters(false)));
-                    services.AddSingleton<IStartupFilter, PolicyEndpointFilter>();
-                    if (interceptor is not null)
-                    {
-                        services.ConfigureDbContext<RetailFlowDbContext>(builder => builder.AddInterceptors(interceptor));
-                    }
+                    services.ConfigureDbContext<RetailFlowDbContext>(builder => builder.AddInterceptors(interceptor));
+                }
 
-                    configureServices?.Invoke(services);
-                });
+                configureServices?.Invoke(services);
             });
             using var client = factory.CreateClient();
-            await test(db, new PolicyApi(client, new RsaSecurityKey(signingKey) { KeyId = KeyId }), ct);
+            await test(db, new PolicyApi(client, signingKey), ct);
         }, maxPoolSize, testTimeout);
 
     private static UserAccount User(string subject, bool isAdmin = false, bool disabled = false) => new()
     {
-        Id = Guid.NewGuid(),
+        Id = SeedId.User(Issuer, subject),
         IdentityIssuer = Issuer,
         IdentitySubject = subject,
         IsAdmin = isAdmin,
@@ -323,7 +299,7 @@ public sealed partial class AccessPolicyTests(PostgreSqlTestDatabase database, I
         DisabledAt = disabled ? CreatedAt : null
     };
 
-    private static Store MakeStore(string code) => new(Guid.NewGuid(), code, code, "Tampa", "FL", "US", CreatedAt);
+    private static Store MakeStore(string code) => new(SeedId.Store(code), code, code, "Tampa", "FL", "US", CreatedAt);
 
     private static StoreMembership Membership(UserAccount user, Store store, string role) => new()
     {
@@ -335,10 +311,10 @@ public sealed partial class AccessPolicyTests(PostgreSqlTestDatabase database, I
 
     private sealed class PolicyApi(HttpClient client, RsaSecurityKey signingKey)
     {
-        public string Token(string subject, bool mfa = false) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        public string Token(string subject, bool mfa = false, string audience = Audience) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = Issuer,
-            Audience = Audience,
+            Audience = audience,
             Claims = new Dictionary<string, object> { ["sub"] = subject, ["roles"] = "admin", ["acr"] = mfa ? AdminAcr : "0" },
             SigningCredentials = new SigningCredentials(signingKey, SecurityAlgorithms.RsaSha256)
         });

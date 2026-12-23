@@ -20,9 +20,21 @@ public sealed class ApplicationAccessResolver(RetailFlowDbContext db)
             return null;
         }
 
-        var grants = await db.UserAccounts.AsNoTracking()
+        var accounts = db.UserAccounts.AsNoTracking()
             .Where(user => user.IdentityIssuer == issuer && user.IdentitySubject == subject && user.DisabledAt == null
-                && !db.PendingAccess.Any(pending => pending.UserId == user.Id))
+                && !db.PendingAccess.Any(pending => pending.UserId == user.Id));
+
+        // Account-only policies run before the endpoint knows which store to authorize.
+        // Avoid planning the store and membership joins for an empty selection.
+        if (storeIds.Length == 0)
+        {
+            var account = await accounts.Select(user => new { user.Id, user.IsAdmin })
+                .SingleOrDefaultAsync(cancellationToken);
+            return account is null ? null :
+                new ApplicationAccess(account.Id, account.IsAdmin && adminMfaSatisfied, StorePermissions.None);
+        }
+
+        var grants = await accounts
             .Select(user => new
             {
                 user.Id,

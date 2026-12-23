@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
@@ -22,40 +23,65 @@ public sealed class HealthAndOpenApiTests
         using var factory = new ProbeFactory(Environments.Production, "192.0.2.10");
         using var client = factory.CreateClient();
         var endpoints = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
-            .Where(endpoint => endpoint.RoutePattern.RawText?.StartsWith("/api/v1/", StringComparison.Ordinal) == true)
-            .Where(endpoint => endpoint.RoutePattern.RawText is not ("/api/v1/health/live" or "/api/v1/health/ready"))
-            .ToArray();
-        Assert.Contains(endpoints, endpoint => endpoint.RoutePattern.RawText == "/api/v1/orders");
-        Assert.Contains(endpoints, endpoint => endpoint.RoutePattern.RawText == "/api/v1/inventory/adjustments");
-        foreach (var endpoint in endpoints)
+            .SelectMany(endpoint => endpoint.Metadata.GetRequiredMetadata<IHttpMethodMetadata>().HttpMethods.Select(method =>
+                (Key: $"{method} {endpoint.RoutePattern.RawText!.Replace(":guid", "", StringComparison.Ordinal).TrimEnd('/')}", Endpoint: endpoint)))
+            .ToDictionary(row => row.Key, row => row.Endpoint);
+        Assert.Equal(ApiOperation.All.Select(op => op.Key).Order(), endpoints.Keys.Order());
+
+        foreach (var operation in ApiOperation.All)
         {
-            var path = endpoint.RoutePattern.RawText!;
-            Assert.Null(endpoint.Metadata.GetMetadata<IAllowAnonymous>());
+            var endpoint = endpoints[operation.Key];
             var authorization = endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>();
-            var policy = Assert.Single(authorization).Policy;
-            if (path == "/api/v1/users/onboarding")
+            Assert.Equal(operation.JsonBody, endpoint.Metadata.GetMetadata<IAcceptsMetadata>() is not null);
+            if (operation.Policy is null)
             {
-                Assert.Equal("ExternalIdentity", policy);
+                Assert.Empty(authorization);
+                continue;
             }
-            else
-            {
-                Assert.Contains(policy, new[] { "Authenticated", "AdminOnly", "StoreRead", "InventoryWrite", "InventoryAuditRead", "OrderWrite" });
-            }
+
+            Assert.Null(endpoint.Metadata.GetMetadata<IAllowAnonymous>());
+            Assert.Equal(operation.Policy, Assert.Single(authorization).Policy);
+            var path = operation.Path;
             foreach (var parameter in endpoint.RoutePattern.Parameters)
             {
-                path = path.Replace($"{{{parameter.Name}:guid}}", Guid.NewGuid().ToString(), StringComparison.Ordinal);
+                path = path.Replace($"{{{parameter.Name}}}", Guid.NewGuid().ToString(), StringComparison.Ordinal);
             }
-            foreach (var method in endpoint.Metadata.GetRequiredMetadata<IHttpMethodMetadata>().HttpMethods)
-            {
-                using var request = new HttpRequestMessage(new HttpMethod(method), path);
-                request.Headers.Referrer = new Uri("https://example.invalid/demo");
-                request.Headers.Add("Origin", "https://example.invalid");
-                using var response = await client.SendAsync(request);
-                Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
-                Assert.True(response.StatusCode == HttpStatusCode.Unauthorized, $"{method} {path} returned {response.StatusCode}");
-            }
+
+            using var request = new HttpRequestMessage(new HttpMethod(operation.Method), path);
+            request.Headers.Referrer = new Uri("https://example.invalid/demo");
+            request.Headers.Add("Origin", "https://example.invalid");
+            using var response = await client.SendAsync(request);
+            Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+            await HttpContract.ProblemAsync(response, HttpStatusCode.Unauthorized, CancellationToken.None);
         }
     }
+
+    [Fact]
+    public async Task LocalOpenApiMatchesEveryProductionOperationAndPrimarySuccessStatus()
+    {
+        using var factory = new ProbeFactory(Environments.Development, "127.0.0.1");
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.True(Guid.TryParseExact(Assert.Single(response.Headers.GetValues("X-Correlation-ID")), "D", out _));
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var operations = document.RootElement.GetProperty("paths").EnumerateObject()
+            .SelectMany(path => path.Value.EnumerateObject()
+                .Where(property => HttpMethods.Contains(property.Name))
+                .Select(property => (Key: $"{property.Name.ToUpperInvariant()} {path.Name}", property.Value)))
+            .ToDictionary(row => row.Key, row => row.Value);
+        Assert.Equal(ApiOperation.All.Select(op => op.Key).Order(), operations.Keys.Order());
+        foreach (var expected in ApiOperation.All)
+        {
+            var operation = operations[expected.Key];
+            Assert.Equal(expected.JsonBody, operation.TryGetProperty("requestBody", out _));
+            Assert.True(operation.GetProperty("responses").TryGetProperty(expected.Status.ToString(), out _),
+                $"{expected.Key} must document HTTP {expected.Status}.");
+        }
+    }
+
+    private static readonly string[] HttpMethods = ["get", "post", "put", "patch", "delete", "head", "options", "trace"];
 
     [Fact]
     public async Task CrossOriginPreflightDoesNotAuthorizeBrowserWrites()
@@ -288,24 +314,14 @@ public sealed class HealthAndOpenApiTests
 
     private static async Task AssertHealthyAsync(HttpResponseMessage response)
     {
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
-        Assert.True(response.Headers.CacheControl?.NoStore);
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var property = Assert.Single(body.RootElement.EnumerateObject());
+        var body = await HttpContract.SuccessAsync(response, HttpStatusCode.OK, CancellationToken.None);
+        var property = Assert.Single(body.EnumerateObject());
         Assert.Equal("status", property.Name);
         Assert.Equal("ok", property.Value.GetString());
     }
 
-    private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string code)
-    {
-        Assert.Equal(status, response.StatusCode);
-        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        Assert.Equal(code, body.RootElement.GetProperty("code").GetString());
-        Assert.Equal(Assert.Single(response.Headers.GetValues("X-Correlation-ID")),
-            body.RootElement.GetProperty("correlationId").GetString());
-    }
+    private static Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string code) =>
+        HttpContract.ProblemAsync(response, status, CancellationToken.None, code);
 
     private sealed class ProbeFactory(string environment, string peer, IHealthCheck? database = null, string? allowedNetwork = null)
         : WebApplicationFactory<Program>

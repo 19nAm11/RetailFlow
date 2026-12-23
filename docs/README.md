@@ -4,6 +4,7 @@ See [project status](PROJECT_STATUS.md) for the current checkpoint, publication 
 
 | Area | Documents |
 | --- | --- |
+| Checkpoint J | [Acceptance report](checkpoint-j-acceptance-report.md), [test evidence](final-test-evidence.md), [quality gates](quality-gates.md), [load profiles](k6-baseline.md) |
 | Checkpoint I+ | [GitHub publication report](checkpoint-i-plus/github-publication-report.md), [Final acceptance matrix](checkpoint-i-plus/final-acceptance.md), [security audit](checkpoint-i-plus/security-audit.md), [backend regression evidence](checkpoint-i-plus/backend-regression.md) |
 | Product | [Requirements](requirements.md), [user stories](user-stories.md), [business rules](business-rules.md) |
 | Registration | [Invitation design, approval and security](checkpoint-i-plus/registration-design.md), [local walkthrough](local-sign-in.md#invite-a-development-user) |
@@ -12,7 +13,7 @@ See [project status](PROJECT_STATUS.md) for the current checkpoint, publication 
 | System design | [Architecture](architecture.md), [database schema](database.md), [sales analytics data model](sales-analytics.md), [catalog cache evaluation](catalog-cache-evaluation.md), [EF Core persistence](ef-core.md), [REST API contract](api-contract.md), [integration events](events.md) |
 | Engineering reviews | [Inventory module completion review](inventory-module-completion.md), [Order and Inventory reliability review](order-reliability-review.md) |
 | Staff UI | [Public routing and authentication audit](checkpoint-i-plus/frontend-auth-audit.md), [Local sign-in](local-sign-in.md), [frontend guide](../frontend/README.md), [integration review](frontend-integration-review.md), [accessibility](../frontend/ACCESSIBILITY.md) |
-| Verification | [API integration matrix](api-integration-matrix.md), [Checkpoint F acceptance](checkpoint-f-acceptance-report.md), [catalog cache benchmark](catalog-cache-benchmark.md) |
+| Verification | [Final test evidence](final-test-evidence.md), [PR quality gates](quality-gates.md), [Testing strategy](testing-strategy.md), [k6 profiles and results](k6-baseline.md), [PostgreSQL load analysis](postgresql-load-analysis.md), [.NET coverage](dotnet-coverage.md), [API integration matrix](api-integration-matrix.md), [Checkpoint F acceptance](checkpoint-f-acceptance-report.md), [catalog cache benchmark](catalog-cache-benchmark.md) |
 | Messaging operations | [Reliability review and failure matrix](messaging-reliability.md), [observability and demo thresholds](messaging-observability.md), [administrative event recovery](event-recovery.md), [analytics rebuild](analytics-rebuild.md) |
 | Delivery | [Implementation backlog](implementation-backlog.md), [local configuration](local-configuration.md), [local PostgreSQL](local-postgresql.md), [local RabbitMQ](local-rabbitmq.md), [optional local Redis](local-redis.md), [health probes and OpenAPI](local-health.md), [contribution workflow](../CONTRIBUTING.md) |
 

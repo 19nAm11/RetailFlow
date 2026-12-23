@@ -68,6 +68,21 @@ public sealed class RabbitMqTopologyTests : IAsyncLifetime
             Assert.Equal<ushort?>(406, mismatch.ShutdownReason?.ReplyCode);
         }
 
+        // A publisher confirmation alone cannot establish that both subscriptions received their copy.
+        var analytics = expected.Where(item => item.Key != "inventory.adjusted").ToDictionary();
+        for (var remaining = analytics.Count; remaining > 0; remaining--)
+        {
+            var delivered = await ReadAsync(channel, RabbitMqTopology.OrderAnalyticsQueue, ct);
+            Assert.Equal(RabbitMqTopology.EventsExchange, delivered.Exchange);
+            Assert.True(analytics.Remove(delivered.RoutingKey, out var original));
+            Assert.Equal(original.EventId, delivered.BasicProperties.MessageId);
+            Assert.Equal(original.Body, delivered.Body.ToArray());
+            Assert.True(delivered.BasicProperties.Persistent);
+            await channel.BasicAckAsync(delivered.DeliveryTag, multiple: false, ct);
+        }
+
+        Assert.Empty(analytics);
+        Assert.Null(await channel.BasicGetAsync(RabbitMqTopology.OrderAnalyticsQueue, autoAck: false, ct));
         for (var count = 0; count < supportedKeys.Length; count++)
         {
             var delivered = await ReadAsync(channel, RabbitMqTopology.AuditQueue, ct);
@@ -96,6 +111,7 @@ public sealed class RabbitMqTopologyTests : IAsyncLifetime
         }
 
         Assert.Empty(expected);
+        Assert.Null(await channel.BasicGetAsync(RabbitMqTopology.OrderAnalyticsDeadLetterQueue, autoAck: false, ct));
         Assert.Null(await channel.BasicGetAsync(RabbitMqTopology.AuditQueue, autoAck: false, ct));
         Assert.Null(await channel.BasicGetAsync(RabbitMqTopology.AuditDeadLetterQueue, autoAck: false, ct));
     }

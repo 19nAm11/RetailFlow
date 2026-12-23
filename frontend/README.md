@@ -97,8 +97,40 @@ Use `.env.local` for machine-specific settings. Values prefixed with `VITE_` are
 | `npm test` / `npm run test:watch` | Vitest once or in watch mode. |
 | `npx playwright install chromium --only-shell` | Install the headless browser required by the smoke test. |
 | `npm run test:e2e` | Test public pages, registration, roles, session failures and staff workflows in Chromium. The auth tests intercept provider and account API responses. Both E2E Vite modes disable the development API proxy. |
+| `npm run test:e2e:stack` | Build the test host with locked .NET dependencies and run Chromium against disposable Keycloak, PostgreSQL and the real API. |
 | `npm run build` | Type-check and produce the static build in `dist/`. |
 | `npm run preview` | Preview the built app locally after building. |
+
+### Isolated Playwright tests
+
+From a clean checkout, use Node 24 and npm. The stack suite also requires the .NET SDK in [global.json](../global.json), local Docker with Linux containers and access to NuGet and the container registries on first run. Leave `RETAILFLOW_TEST_POSTGRES` and `RETAILFLOW_TEST_RABBITMQ` unset. No Compose services, development credentials, local certificates or environment files are needed.
+
+```sh
+cd frontend
+npm ci
+npm exec -- playwright install chromium --only-shell
+npm run test:e2e
+npm run test:e2e:stack
+```
+
+On Linux runners install system dependencies with `npm exec -- playwright install --with-deps chromium --only-shell`. In Windows PowerShell use `npm.cmd` if script execution is restricted. The [PR job](../.github/workflows/ci.yml) runs both suites on Ubuntu with frontend checks and a production build. Use `npm run test:e2e:stack -- --grep manager` for one journey. Keep ports 4174 and 4175 available for the fast suite and 4176 for the stack. Run only one stack invocation at a time. Vite refuses occupied ports. Stack tests use a single worker because Keycloak accepts the exact callback on `http://127.0.0.1:4176`.
+
+The stack command builds into `TestResults/playwright-host` independently of Coverlet. Each stack test starts its own [test host](../tests/RetailFlow.IntegrationTests/PlaywrightEnvironment.cs). Testcontainers starts `postgres:19.0-bookworm` and `quay.io/keycloak/keycloak:26.8.2` on random loopback ports. The host applies EF migrations, seeds a new database and imports a separate realm. It checks the issuer over HTTPS before announcing the Kestrel endpoint. The browser and API trust the ephemeral provider key or certificate only for this run. Vite ignores local environment files and proxies API requests only to this host. Each fictional account gets a distinct random password and TOTP seed over stdin. Keep Docker and host clocks synchronized for the 30-second codes. The disposable realm uses [Keycloak step-up authentication](https://www.keycloak.org/docs/latest/server_admin/#_step-up-flow). The API requires a signed level-2 ACR and a database Admin grant for product creation. Do not enable tracing, log request bodies or persist authenticated browser state.
+
+Use [the workspace fixture](e2e/stack/fixtures.ts) in `e2e/stack/*.stack.ts`. Destructure `page`, `seed` and `signIn` from `workspace`. Call `await signIn('manager', '/app/orders/new')` or use `admin`, `associate` or `viewer` with an appropriate route. The helper checks PKCE, callback destination, password and OTP login, and the resolved account permissions. Use `seed.north`, `seed.south`, `seed.mug` and `seed.tea` for names and IDs. The manager can access both stores. The Associate can place and close orders only in Harbor North. The viewer can read Harbor North only. Initial mug and tea balances are 8 and 12 in North, 0 and 5 in South.
+
+| Isolated journey | Evidence checked |
+| --- | --- |
+| [Product and receiving](e2e/stack/catalog.stack.ts) | Admin creates a $17.95 plate and signs out. A manager receives 15 units. The movement records the reason, deltas and both snapshots. The manager corrects the count by −2, verifies 13 available and checks both reasons, the actor and timestamp in movement history. |
+| Associate recovery | Correct a two-line shortage. Forward the real POST and drop its committed response. Recover the same ID with the original key, confirm it, cancel a second order and verify stock. |
+| [Confirmation](e2e/stack/orders.stack.ts) | Two mugs and one tea produce one confirmed order worth $28.90. Verify remaining stock, daily status, ranked SKU quantities, sales and an empty second store report. |
+| Cancellation | Three teas move from available to reserved and back. Daily status moves from reserved to cancelled. Both stages produce zero sales. |
+| Insufficient stock | Request 13 teas when 12 exist alongside a valid mug line. Check HTTP 409, retained quantities, no partial holds and no orders or sales. |
+| Unauthorized receipt | A viewer sees no adjustment control. A direct write under the same identity returns HTTP 403. A fresh authenticated read confirms the original stock. |
+
+Run `npm run test:e2e:stack -- --repeat-each=2` to repeat every scenario with fresh containers. Dates for daily assertions come from the created order in UTC. No production accounts or fixed calendar dates are required.
+
+Prefer scoped roles and labels, the shared [product picker](e2e/support/orders.ts) and `inventoryRow`. Wait for the actual UI result or arm a response listener before clicking. The [environment helper](e2e/stack/environment.ts) closes Chromium through the fixture, closes Vite and ends the host input stream even after failures. The host disposes the API and both containers. No shared database reset or Docker prune is required. On startup failure check `docker info`, image availability and occupied ports. Cold pulls can be done ahead of time with `docker pull` for the two images above. Keep the Testcontainers resource reaper enabled for interrupted runs.
 
 ### Checking identity and data boundaries
 
@@ -222,4 +254,4 @@ Use semantic HTML and CSS Modules with shared spacing, type, color, and focus to
 
 Use trusted local HTTPS for the registered browser sign-in flow. In production, serve the build from the same public origin as the API proxy. Route API paths before the SPA fallback so direct links, the OIDC callback, and the signed-out page load the SPA. [Local configuration](../docs/local-configuration.md) · [Vite proxy](https://vite.dev/config/server-options.html#server-proxy)
 
-Run `npm run check`, `npm run build`, and `npm run test:e2e` when wiring frontend CI. Extend the browser suite as features land to cover real OIDC callbacks, store access, order recovery, inventory conflicts, cursor reset, and UTC report boundaries. Use browser fixtures for deterministic transport failures and run the main order flow against the real API. [Release checks](../docs/architecture.md#deployment-and-verification)
+Run `npm run check`, `npm run build` and both [Playwright suites](#isolated-playwright-tests) before release. The isolated stack covers MFA sign-in, product creation, receipts, order transitions, analytics and denied writes. Invitation delivery, role administration and background RabbitMQ processing require separate checks. [Release checks](../docs/architecture.md#deployment-and-verification)

@@ -3,14 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
@@ -224,38 +217,19 @@ public sealed class StoreLifecycleTests(PostgreSqlTestDatabase database)
     });
 
     private Task RunAsync(Func<RetailFlowDbContext, StoreApi, CancellationToken, Task> test) =>
-        database.RunAsync(async (options, ct) =>
+        database.RunMigratedAsync(async (db, ct) =>
         {
-            await using var db = new RetailFlowDbContext(options);
-            await db.Database.MigrateAsync(ct);
-            using var signingKey = RSA.Create(2048);
-            using var host = new WebApplicationFactory<Program>();
-            using var factory = host.WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment(Environments.Production);
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.Sources.Clear();
-                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        ["Database:ConnectionString"] = db.Database.GetConnectionString(),
-                        ["Authentication:Authority"] = Issuer,
-                        ["Authentication:Audience"] = Audience,
-                        ["Authentication:AdminMfaAcr"] = AdminAcr
-                    });
-                });
-                builder.ConfigureTestServices(services =>
-                    services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, bearer =>
-                        bearer.BackchannelHttpHandler = new OidcTestBackchannel(Issuer, Issuer, KeyId, signingKey.ExportParameters(false))));
-            });
+            using var rsa = RSA.Create(2048);
+            var signingKey = new RsaSecurityKey(rsa) { KeyId = KeyId };
+            await using var factory = new PostgreSqlApiFactory(db, Issuer, Audience, signingKey, AdminAcr);
             using var client = factory.CreateClient();
-            await test(db, new StoreApi(client, new RsaSecurityKey(signingKey) { KeyId = KeyId }), ct);
+            await test(db, new StoreApi(client, signingKey), ct);
         });
 
     private static async Task<Fixture> SeedAsync(RetailFlowDbContext db, CancellationToken ct)
     {
-        var store = new Store(Guid.NewGuid(), "NORTH", "North", "Tampa", "FL", "US", CreatedAt);
-        var product = new Product(Guid.NewGuid(), "SKU-01", "Product", null, 1m, CreatedAt);
+        var store = new Store(SeedId.Store("NORTH"), "NORTH", "North", "Tampa", "FL", "US", CreatedAt);
+        var product = new Product(SeedId.Product("SKU-01"), "SKU-01", "Product", null, 1m, CreatedAt);
         var admin = MakeUser("admin", true);
         var staff = MakeUser("manager", false);
         var inventory = new InventoryBalance(store.Id, product.Id, CreatedAt, onHand: 10, reserved: 3);
@@ -273,7 +247,7 @@ public sealed class StoreLifecycleTests(PostgreSqlTestDatabase database)
 
     private static UserAccount MakeUser(string subject, bool isAdmin) => new()
     {
-        Id = Guid.NewGuid(),
+        Id = SeedId.User(Issuer, subject),
         IdentityIssuer = Issuer,
         IdentitySubject = subject,
         IsAdmin = isAdmin,

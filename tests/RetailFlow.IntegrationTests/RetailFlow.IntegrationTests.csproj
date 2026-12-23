@@ -5,10 +5,18 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Keep VSTest discovery and supply test-only entry points for crash targets, Playwright and k6. -->
+    <GenerateProgramFile>false</GenerateProgramFile>
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/RetailFixture.cs" Link="Shared/RetailFixture.cs" />
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
+    <PackageReference Include="coverlet.msbuild" Version="6.0.4" PrivateAssets="all" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -19,5 +27,6 @@
     <ProjectReference Include="../../src/RetailFlow.Api/RetailFlow.Api.csproj" />
     <ProjectReference Include="../../src/RetailFlow.Worker/RetailFlow.Worker.csproj" />
     <EmbeddedResource Include="../../scripts/guard-dev-access.sql" LogicalName="RetailFlow.Tests.GuardDevAccess.sql" />
+    <EmbeddedResource Include="../../config/keycloak/retailflow-dev-realm.json" LogicalName="RetailFlow.Tests.Realm.json" />
   </ItemGroup>
 </Project>

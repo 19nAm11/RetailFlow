@@ -15,17 +15,10 @@
 
 ## Pull request checks
 
-The [CI workflow](.github/workflows/ci.yml) runs on pull requests on Ubuntu 24.04. It uses the .NET 10 SDK from `global.json`, caches NuGet packages by lock-file content, and checks the Release build. Testcontainers starts disposable PostgreSQL for the database integration tests. For a local run, start Docker in Linux container mode and run the same commands from the repository root with that SDK and PowerShell 7 installed. See the [PostgreSQL test guide](docs/ef-core.md#postgresql-tests) for running the database suite on its own.
+The [PR quality gates](docs/quality-gates.md) describe the required checks, coverage floors, local commands and scheduled tests. [CI](.github/workflows/ci.yml) runs the full .NET suites and the frontend checks on every pull request. Use local Docker with Linux containers, PowerShell 7, Node 24 and the SDK from `global.json`. Keep external service overrides unset. Some integration tests intentionally stop disposable services and test processes.
 
-```powershell
-dotnet restore RetailFlow.slnx --locked-mode
-dotnet format whitespace RetailFlow.slnx --no-restore --verify-no-changes
-dotnet build RetailFlow.slnx --configuration Release --no-restore
-pwsh -File scripts/test.ps1
-```
-
-Stop at the first failing command. The test script runs the solution's available tests and fails on non-passing results or a missing integration suite result. Each run writes fresh TRX reports under `TestResults/ci/`, and GitHub Actions uploads them as `retailflow-test-results`.
+Stop at the first failing command. Review TRX, merged coverage and concurrency evidence in the `retailflow-test-results` artifact. A missing or skipped mandatory check blocks acceptance.
 
 When changing dependencies, run `dotnet restore RetailFlow.slnx --use-lock-file --force-evaluate`, review the resulting `packages.lock.json` changes, and include them with the project changes. Locked restore rejects dependency graphs that differ from the lock files.
 
-For frontend changes, run the [frontend and browser checks](README.md#verify-a-checkout) locally. The current pull request workflow covers the backend. Report the commands and actual results. For a documentation change, check links and `git diff --check`. For implementation changes, follow the [release criteria](docs/non-functional-requirements.md) and use the appropriate unit, PostgreSQL integration, messaging, or browser tests.
+For frontend changes, run the [frontend and browser checks](README.md#verify-a-checkout) locally. Report the commands and actual results. For a documentation change, check links and `git diff --check`. For implementation changes, follow the [release criteria](docs/non-functional-requirements.md) and use the appropriate unit, PostgreSQL integration, messaging, or browser tests.

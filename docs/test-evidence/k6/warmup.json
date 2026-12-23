@@ -1,0 +1,118 @@
+{
+  "phase": "warmup",
+  "seconds": 5,
+  "elapsed": 5.0003082,
+  "scenarios": {
+    "product": {
+      "executor": "constant-arrival-rate",
+      "rate": 5,
+      "timeUnit": "1s",
+      "duration": "5s",
+      "preAllocatedVUs": 10,
+      "maxVUs": 25,
+      "gracefulStop": "10s"
+    },
+    "inventory": {
+      "executor": "constant-arrival-rate",
+      "rate": 8,
+      "timeUnit": "1s",
+      "duration": "5s",
+      "preAllocatedVUs": 16,
+      "maxVUs": 40,
+      "gracefulStop": "10s"
+    },
+    "create": {
+      "executor": "constant-arrival-rate",
+      "rate": 3,
+      "timeUnit": "1s",
+      "duration": "5s",
+      "preAllocatedVUs": 6,
+      "maxVUs": 15,
+      "gracefulStop": "10s"
+    },
+    "list": {
+      "executor": "constant-arrival-rate",
+      "rate": 4,
+      "timeUnit": "1s",
+      "duration": "5s",
+      "preAllocatedVUs": 8,
+      "maxVUs": 20,
+      "gracefulStop": "10s"
+    }
+  },
+  "scheduled": 100,
+  "issued": 100,
+  "completed": 100,
+  "dropped": 0,
+  "created": 15,
+  "requestsPerSecond": 19.99876727598511,
+  "errors": 0,
+  "errorRate": 0,
+  "clientMs": {
+    "p(50)": 9,
+    "p(95)": 128.14999999999992,
+    "p(99)": 521.3300000000017,
+    "max": 851
+  },
+  "httpOutcomes": {
+    "200": 85,
+    "201": 15,
+    "409": 0,
+    "429": 0,
+    "5xx": 0,
+    "transport": 0,
+    "other": 0,
+    "invalid_body": 0
+  },
+  "operations": {
+    "product": {
+      "planned": 25,
+      "completed": 25,
+      "requestsPerSecond": 4.999691818996277,
+      "errors": 0,
+      "clientMs": {
+        "p(50)": 7,
+        "p(95)": 17.399999999999977,
+        "p(99)": 101.07999999999979,
+        "max": 127
+      }
+    },
+    "inventory": {
+      "planned": 40,
+      "completed": 40,
+      "requestsPerSecond": 7.999506910394043,
+      "errors": 0,
+      "clientMs": {
+        "p(50)": 8,
+        "p(95)": 22.649999999999963,
+        "p(99)": 105.14999999999993,
+        "max": 150
+      }
+    },
+    "create": {
+      "planned": 15,
+      "completed": 15,
+      "requestsPerSecond": 2.999815091397766,
+      "errors": 0,
+      "clientMs": {
+        "p(50)": 42,
+        "p(95)": 617.8999999999996,
+        "p(99)": 804.3799999999999,
+        "max": 851
+      }
+    },
+    "list": {
+      "planned": 20,
+      "completed": 20,
+      "requestsPerSecond": 3.9997534551970215,
+      "errors": 0,
+      "clientMs": {
+        "p(50)": 12,
+        "p(95)": 34.000000000000114,
+        "p(99)": 155.5999999999998,
+        "max": 186
+      }
+    }
+  },
+  "failed": []
+}

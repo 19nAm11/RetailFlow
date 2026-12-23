@@ -1,5 +1,7 @@
 # Worker crash recovery fault matrix
 
+The four cases below use controlled hosted-service shutdown. A [separate fault suite](fault-injection.md) terminates a dispatcher child process after broker confirmation and verifies recovery after the actual 60-second lease. It also covers API termination and database connectivity loss.
+
 Each test creates a fictional order through the PostgreSQL order creation use case. The order and its `order.reserved` outbox event commit together before the fault is triggered. The tests run the production outbox dispatcher, RabbitMQ publisher and consumer, and PostgreSQL deduplication code. A test-only consumer handler increments a counter inside the same transaction as its `ProcessedMessage` receipt. If a duplicate applied the effect again, the counter would increase a second time.
 
 | Crash point | Expected state at interruption | Expected recovery |

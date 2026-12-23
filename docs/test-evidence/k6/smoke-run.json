@@ -1,0 +1,211 @@
+{
+  "run": "c3d710f1f3ed4e1c824cc6d64894c557",
+  "profile": "smoke",
+  "startedUtc": "2026-12-22T18:58:00.1665433Z",
+  "soakMinutes": null,
+  "rawSha256": "36F88A260E4FA6BE9A5AB4CC48F9361220DC6D87B1A82D6CD26373C7C92E7A68",
+  "platform": {
+    "revision": "cb43ac8791f768547d7b2a93b9eca2c00e1891d8",
+    "dirty": true,
+    "sdk": "10.0.404",
+    "k6": "k6.exe v1.6.1 (commit/2ac2bb560e, go1.25.7, windows/amd64)",
+    "os": "Microsoft Windows 10.0.26300",
+    "apiReplicas": 1,
+    "runtimeAvailableBytes": 33580437504,
+    "logicalProcessors": 16,
+    "docker": "29.10.1 CPU=16 MemoryBytes=16384909312",
+    "postgres": "postgres:19.0-bookworm",
+    "keycloak": "quay.io/keycloak/keycloak:26.8.2",
+    "topology": "Single local Release API over loopback HTTP, Docker PostgreSQL and Keycloak, no Worker, broker or Redis",
+    "workload": {
+      "tests/load/baseline.js": "C3D2F61841C6FBE18C7A8AAC24D713FD37BF1516A7E318896A3A5A54BAC946A8",
+      "scripts/k6.ps1": "5526585E359AF53E858A635C933BDD8739912D2D2465639FF93895EFA1B89694",
+      "tests/load/workload.mjs": "74205EF8F86FF40DA2746BEDD0D34FA9A593E31595542C1A0EA0550FE7E67A96",
+      "tests/RetailFlow.IntegrationTests/IsolatedApiEnvironment.cs": "295DFA7A7C15DE76ADDE32BFD5637C47E90464DA684A5C955F3FD4318C8130B9",
+      "tests/load/seed.sql": "7C1BA03755C5816D67D87365543EFD425C3CF411331766F46D1D38E013B6658E",
+      "tests/RetailFlow.IntegrationTests/K6Environment.cs": "BCBBD60A8721FBB70FAB6BF7526595CEA4E198DF0D484B035118C0E18FB0FC9E"
+    },
+    "cpu": {
+      "Name": "AMD Ryzen 7 H 255 w/ Radeon 780M Graphics      ",
+      "NumberOfCores": 8,
+      "NumberOfLogicalProcessors": 16
+    },
+    "physicalMemoryBytes": 33580437504
+  },
+  "initial": {
+    "valid": true,
+    "databaseBytes": 30439967,
+    "stores": 10,
+    "products": 1000,
+    "balances": 10000,
+    "expectedNewOrders": 0,
+    "orders": 10000,
+    "pending": 0,
+    "keys": 0,
+    "reservations": 0,
+    "movements": 0,
+    "outbox": 0,
+    "mismatches": 0
+  },
+  "after": {
+    "valid": true,
+    "databaseBytes": 30573071,
+    "stores": 10,
+    "products": 1000,
+    "balances": 10000,
+    "expectedNewOrders": 7,
+    "orders": 10007,
+    "pending": 7,
+    "keys": 7,
+    "reservations": 14,
+    "movements": 14,
+    "outbox": 7,
+    "mismatches": 0
+  },
+  "report": {
+    "phase": "smoke",
+    "seconds": 15,
+    "elapsed": 15.364251399999999,
+    "scenarios": {
+      "smoke": {
+        "executor": "ramping-vus",
+        "startVUs": 1,
+        "stages": [
+          {
+            "duration": "4s",
+            "target": 2
+          },
+          {
+            "duration": "8s",
+            "target": 2
+          },
+          {
+            "duration": "3s",
+            "target": 0
+          }
+        ],
+        "gracefulRampDown": "8s",
+        "gracefulStop": "10s"
+      }
+    },
+    "targetPeakVUs": 2,
+    "paceMs": 400,
+    "sampledPeakVUs": 2,
+    "scheduled": null,
+    "httpRequests": 62,
+    "expectedStockConflicts": 2,
+    "unexpectedConflicts": 0,
+    "issued": 62,
+    "completed": 62,
+    "dropped": 0,
+    "created": 7,
+    "requestsPerSecond": 4.035341415983339,
+    "errors": 0,
+    "errorRate": 0,
+    "clientMs": {
+      "p(50)": 7,
+      "p(95)": 59.49999999999987,
+      "p(99)": 273.0100000000003,
+      "max": 553
+    },
+    "httpOutcomes": {
+      "200": 53,
+      "201": 7,
+      "409": 2,
+      "429": 0,
+      "5xx": 0,
+      "transport": 0,
+      "other": 0,
+      "invalid_body": 0
+    },
+    "operations": {
+      "product": {
+        "planned": null,
+        "completed": 16,
+        "requestsPerSecond": 1.0413784299311843,
+        "errors": 0,
+        "clientMs": {
+          "p(50)": 5.5,
+          "p(95)": 29.5,
+          "p(99)": 81.09999999999997,
+          "max": 94
+        }
+      },
+      "inventory": {
+        "planned": null,
+        "completed": 25,
+        "requestsPerSecond": 1.6271537967674756,
+        "errors": 0,
+        "clientMs": {
+          "p(95)": 9.799999999999997,
+          "p(99)": 66.99999999999986,
+          "max": 85,
+          "p(50)": 6
+        }
+      },
+      "create": {
+        "planned": null,
+        "completed": 7,
+        "requestsPerSecond": 0.4556030630948932,
+        "errors": 0,
+        "clientMs": {
+          "p(99)": 521.5599999999997,
+          "max": 553,
+          "p(50)": 29,
+          "p(95)": 395.7999999999996
+        }
+      },
+      "list": {
+        "planned": null,
+        "completed": 12,
+        "requestsPerSecond": 0.7810338224483883,
+        "errors": 0,
+        "clientMs": {
+          "p(95)": 35.69999999999997,
+          "p(99)": 55.940000000000026,
+          "max": 61,
+          "p(50)": 9
+        }
+      },
+      "shortage": {
+        "planned": null,
+        "completed": 2,
+        "requestsPerSecond": 0.13017230374139804,
+        "errors": 0,
+        "clientMs": {
+          "p(95)": 30.2,
+          "p(99)": 30.84,
+          "max": 31,
+          "p(50)": 23
+        }
+      }
+    },
+    "failed": []
+  },
+  "windows": [
+    {
+      "duration": "4s",
+      "targetVUs": 2,
+      "minSampledVUs": 1,
+      "maxSampledVUs": 1,
+      "completed": 10,
+      "p95Ms": 346.45000000000033
+    },
+    {
+      "duration": "8s",
+      "targetVUs": 2,
+      "minSampledVUs": 2,
+      "maxSampledVUs": 2,
+      "completed": 40,
+      "p95Ms": 29
+    },
+    {
+      "duration": "3s",
+      "targetVUs": 0,
+      "minSampledVUs": 1,
+      "maxSampledVUs": 2,
+      "completed": 12,
+      "p95Ms": 17.099999999999987
+    }
+  ]
+}

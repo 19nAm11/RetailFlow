@@ -77,7 +77,8 @@ public sealed partial class AccessPolicyTests
     });
 
     private static async Task<HttpResponseMessage[]> SendCompetingOrderActionsAsync(RetailFlowDbContext db, PolicyApi api,
-        Guid orderId, string token, string firstPath, string secondPath, CancellationToken ct, bool queueFirst = false)
+        Guid orderId, string token, string firstPath, string secondPath, CancellationToken ct, bool queueFirst = false,
+        string? secondToken = null)
     {
         await using var connection = new NpgsqlConnection(db.Database.GetConnectionString());
         await connection.OpenAsync(ct);
@@ -101,7 +102,7 @@ public sealed partial class AccessPolicyTests
                     await PostgreSqlTestDatabase.WaitForBlockedStatementsAsync(db, lockQuery, ct);
                 }
 
-                second = api.SendAsync(HttpMethod.Post, secondPath, token, ct);
+                second = api.SendAsync(HttpMethod.Post, secondPath, secondToken ?? token, ct);
                 await PostgreSqlTestDatabase.WaitForBlockedStatementsAsync(db, lockQuery, ct, minimumCount: 2);
                 Assert.False(first.IsCompleted);
                 Assert.False(second.IsCompleted);

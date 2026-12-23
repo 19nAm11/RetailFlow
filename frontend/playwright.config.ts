@@ -2,15 +2,23 @@ import { defineConfig, devices } from '@playwright/test';
 
 const baseURL = 'http://localhost:4174';
 const authURL = 'http://localhost:4175';
-const developmentHttp = { DEV_TLS_CERT_FILE: '', DEV_TLS_KEY_FILE: '' };
+const developmentHttp = {
+  DEV_TLS_CERT_FILE: '',
+  DEV_TLS_KEY_FILE: '',
+  VITE_PUBLIC_SITE_URL: '',
+  VITE_API_BASE_URL: '/api/v1',
+};
 
 export default defineConfig({
   testDir: './e2e',
+  outputDir: 'test-results/browser',
+  forbidOnly: !!process.env.CI,
+  workers: process.env.CI ? 2 : undefined,
   use: { baseURL, trace: 'retain-on-failure' },
   projects: [
     {
       name: 'chromium',
-      testIgnore: '**/auth.spec.ts',
+      testIgnore: ['**/auth.spec.ts', '**/stack/**'],
       use: { ...devices['Desktop Chrome'] },
     },
     {
@@ -39,7 +47,6 @@ export default defineConfig({
       env: {
         ...developmentHttp,
         VITE_DEMO_MODE: 'false',
-        VITE_API_BASE_URL: '/api/v1',
         VITE_OIDC_PROVIDER: 'auth0',
         VITE_OIDC_ISSUER: 'https://identity.retailflow.test/',
         VITE_OIDC_CLIENT_ID: 'retailflow-browser-test',

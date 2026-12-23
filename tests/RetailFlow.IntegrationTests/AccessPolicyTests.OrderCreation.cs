@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using RetailFlow.Api.Orders;
 using RetailFlow.Application.Access;
 using RetailFlow.Application.Orders;
@@ -106,6 +107,44 @@ public sealed partial class AccessPolicyTests
     });
 
     [Fact]
+    public Task StoreDisabledAfterAuthorizationRejectsOrderAndReleasesTheKey() => RunAsync(async (db, api, ct) =>
+    {
+        const string key = "store-closing";
+        var (storeId, subject) = await SeedOrderCreationAsync(db, ct);
+        var token = api.Token(subject);
+        var baseline = await ReadOrderInventoryAsync(db, ct);
+        await using var admin = new NpgsqlConnection(db.Database.GetConnectionString());
+        await admin.OpenAsync(ct);
+        await using var transaction = await admin.BeginTransactionAsync(ct);
+        await using var disable = new NpgsqlCommand("UPDATE retailflow.stores SET is_active = false WHERE id = $1", admin, transaction);
+        disable.Parameters.AddWithValue(storeId);
+        Assert.Equal(1, await disable.ExecuteNonQueryAsync(ct));
+
+        // Authorization can still read the committed active store. The order must check again under its share lock.
+        var pending = SubmitOrderAsync(api, storeId, token, ct, key);
+        try
+        {
+            await PostgreSqlTestDatabase.WaitForBlockedStatementsAsync(db, "SELECT is_active AS", ct);
+            Assert.False(pending.IsCompleted);
+        }
+        finally
+        {
+            await transaction.CommitAsync(ct);
+            await pending;
+        }
+
+        using var denied = await pending;
+        await AssertOrderProblemAsync(denied, HttpStatusCode.Forbidden, "forbidden", ct);
+        await AssertNoOrderStateAsync(db, baseline, ct);
+
+        Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE retailflow.stores SET is_active = true WHERE id = {storeId}", ct));
+        using var retry = await SubmitOrderAsync(api, storeId, token, ct, key);
+        var order = await AssertSubmissionAsync(retry, storeId, replay: false, ct);
+        await AssertOnlyOrderBindingAsync(db, storeId, order.GetProperty("id").GetGuid(), key, ct);
+    });
+
+    [Fact]
     public Task CreateOrderReturnsAnErrorAndRollsBackWhenCommitFails() => RunAsync(async (db, api, ct) =>
     {
         var (storeId, subject) = await SeedOrderCreationAsync(db, ct);
@@ -180,6 +219,7 @@ public sealed partial class AccessPolicyTests
     {
         await AssertContractProblemAsync(response, status, ct, code);
         Assert.Null(response.Headers.Location);
+        Assert.False(response.Headers.Contains(CreateOrderRequest.ReplayHeader));
     }
 
     private static Task<List<OrderInventoryState>> ReadOrderInventoryAsync(RetailFlowDbContext db, CancellationToken ct) =>

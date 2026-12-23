@@ -4,22 +4,16 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using RetailFlow.Domain.Catalog;
 using RetailFlow.Domain.Stores;
 using RetailFlow.Infrastructure.Persistence;
 using RetailFlow.Infrastructure.Persistence.Entities;
+using RetailFlow.Tests.Shared;
 using Xunit;
 
 namespace RetailFlow.IntegrationTests;
@@ -193,8 +187,8 @@ public sealed partial class ProductApiTests(PostgreSqlTestDatabase database)
     [Fact]
     public Task ProductCreationRequiresAnEnabledAdminWithMfa() => RunAsync(async (db, api, ct) =>
     {
-        var timestamp = DateTime.UtcNow;
-        var store = new Store(Guid.NewGuid(), "TEST", "Test Store", "Tampa", null, "US", timestamp);
+        var timestamp = RetailFixture.CreatedAt;
+        var store = new Store(SeedId.Store("TEST"), "TEST", "Test Store", "Tampa", null, "US", timestamp);
         db.Stores.Add(store);
         foreach (var role in new[] { "manager", "associate", "viewer" })
         {
@@ -223,40 +217,19 @@ public sealed partial class ProductApiTests(PostgreSqlTestDatabase database)
     });
 
     private Task RunAsync(Func<RetailFlowDbContext, ProductApi, CancellationToken, Task> test, DbCommandInterceptor? sqlObserver = null) =>
-        database.RunAsync(async (options, ct) =>
+        database.RunMigratedAsync(async (db, ct) =>
         {
-            await using var db = new RetailFlowDbContext(options);
-            await db.Database.MigrateAsync(ct);
             db.UserAccounts.Add(Account("admin", isAdmin: true));
             await db.SaveChangesAsync(ct);
 
             using var rsa = RSA.Create(2048);
             var signingKey = new RsaSecurityKey(rsa) { KeyId = "product-creation-test-key" };
-            using var host = new WebApplicationFactory<Program>();
-            using var factory = host.WithWebHostBuilder(builder =>
+            await using var factory = new PostgreSqlApiFactory(db, Issuer, Audience, signingKey, AdminAcr, configureServices: services =>
             {
-                builder.UseEnvironment(Environments.Production);
-                builder.ConfigureAppConfiguration((_, configuration) =>
+                if (sqlObserver is not null)
                 {
-                    configuration.Sources.Clear();
-                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        ["Database:ConnectionString"] = db.Database.GetConnectionString(),
-                        ["Authentication:Authority"] = Issuer,
-                        ["Authentication:Audience"] = Audience,
-                        ["Authentication:AdminMfaAcr"] = AdminAcr
-                    });
-                });
-                builder.ConfigureTestServices(services =>
-                {
-                    services.AddDataProtection().UseEphemeralDataProtectionProvider();
-                    services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, bearer =>
-                        bearer.BackchannelHttpHandler = new OidcTestBackchannel(Issuer, Issuer, signingKey.KeyId, rsa.ExportParameters(false)));
-                    if (sqlObserver is not null)
-                    {
-                        services.ConfigureDbContext<RetailFlowDbContext>(optionsBuilder => optionsBuilder.AddInterceptors(sqlObserver));
-                    }
-                });
+                    services.ConfigureDbContext<RetailFlowDbContext>(builder => builder.AddInterceptors(sqlObserver));
+                }
             });
             using var client = factory.CreateClient();
             await test(db, new ProductApi(client, signingKey), ct);
@@ -264,11 +237,11 @@ public sealed partial class ProductApiTests(PostgreSqlTestDatabase database)
 
     private static UserAccount Account(string subject, bool isAdmin = false) => new()
     {
-        Id = Guid.NewGuid(),
+        Id = SeedId.User(Issuer, subject),
         IdentityIssuer = Issuer,
         IdentitySubject = subject,
         IsAdmin = isAdmin,
-        CreatedAt = DateTime.UtcNow
+        CreatedAt = RetailFixture.CreatedAt
     };
 
     private static async Task<JsonDocument> AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string code,

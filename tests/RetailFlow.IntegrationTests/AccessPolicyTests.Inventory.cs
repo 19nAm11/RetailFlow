@@ -188,7 +188,7 @@ public sealed partial class AccessPolicyTests
     {
         var store = MakeStore("RECEIPTS");
         var other = MakeStore("OTHER");
-        var product = new Product(Guid.NewGuid(), "RECEIPT-001", "Receipt product", null, 1m, CreatedAt);
+        var product = new Product(SeedId.Product("RECEIPT-001"), "RECEIPT-001", "Receipt product", null, 1m, CreatedAt);
         var manager = User("receipt-manager");
         var associate = User("receipt-associate");
         var viewer = User("receipt-viewer");

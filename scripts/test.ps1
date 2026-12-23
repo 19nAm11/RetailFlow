@@ -1,31 +1,43 @@
+param([switch]$Coverage)
+
 $ErrorActionPreference = 'Stop'
-
+. "$PSScriptRoot/quality-gates.ps1"
+if ($env:RETAILFLOW_TEST_POSTGRES -or $env:RETAILFLOW_TEST_RABBITMQ -or $env:RETAILFLOW_TEST_RABBITMQ_CTL) {
+    throw 'The full suite includes fault tests. Clear external test overrides and use disposable containers.'
+}
+foreach ($layer in 'Domain', 'Application', 'Infrastructure', 'Api', 'Worker') {
+    $assets = Get-Content -LiteralPath "src/RetailFlow.$layer/obj/project.assets.json" -Raw | ConvertFrom-Json -AsHashtable
+    Assert-ResolvedDependencies $layer $assets
+}
+Write-Host 'Verified resolved .NET project boundaries.'
 $runId = [Guid]::NewGuid().ToString('N')
-$resultsDirectory = New-Item -ItemType Directory -Path (Join-Path 'TestResults/ci' $runId) -Force
+$resultsDirectory = New-Item -ItemType Directory -Path (Join-Path 'TestResults/ci' $runId)
+Write-Host "Test reports: $($resultsDirectory.FullName)"
 
-dotnet test RetailFlow.slnx --configuration Release --no-build --no-restore -m:1 --logger 'trx;LogFilePrefix=retailflow' --results-directory $resultsDirectory.FullName
-if ($LASTEXITCODE -ne 0) {
-    exit $LASTEXITCODE
-}
-
-$integrationPassed = $false
-foreach ($file in Get-ChildItem -LiteralPath $resultsDirectory.FullName -Filter '*.trx' -File -Recurse) {
-    [xml]$report = Get-Content -LiteralPath $file.FullName -Raw
-    $counters = $report.TestRun.ResultSummary.Counters
-    if ($null -eq $counters -or [int]$counters.total -ne [int]$counters.passed) {
-        throw "The test report contains non-passing outcomes or missing counters in $($file.Name)."
+# Keep the two TRX files independent. Coverlet adds the unit hits to the integration
+# run by source location, so code exercised by both suites counts only once.
+foreach ($suite in 'Unit', 'Integration') {
+    $assembly = "RetailFlow.${suite}Tests"
+    $output = if ($suite -eq 'Unit') { 'unit' } else { 'combined' }
+    $options = @()
+    if ($Coverage) {
+        $path = Join-Path $resultsDirectory.FullName "$output/coverage"
+        $options = @('-p:CollectCoverage=true', "-p:CoverletOutput=$path")
+        if ($suite -eq 'Integration') {
+            $unitReport = Join-Path $resultsDirectory.FullName 'unit/coverage.json'
+            if (!(Test-Path -LiteralPath $unitReport -PathType Leaf)) { throw 'Missing unit coverage for merge.' }
+            $options += "-p:MergeWith=$unitReport"
+        }
     }
 
-    $integrationIds = $report.TestRun.TestDefinitions.UnitTest |
-        Where-Object { [IO.Path]::GetFileName($_.storage) -eq 'RetailFlow.IntegrationTests.dll' } |
-        ForEach-Object { $_.id }
-    $passedIntegrationResults = $report.TestRun.Results.UnitTestResult |
-        Where-Object { $_.outcome -eq 'Passed' -and $integrationIds -contains $_.testId }
-    if ($passedIntegrationResults) {
-        $integrationPassed = $true
-    }
+    dotnet test "tests/$assembly/$assembly.csproj" --configuration Release --no-build --no-restore -m:1 `
+        --logger "trx;LogFileName=$assembly.trx" --results-directory $resultsDirectory.FullName @options
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    [xml]$report = Get-Content -LiteralPath (Join-Path $resultsDirectory.FullName "$assembly.trx") -Raw
+    Assert-PassingTestRun $report $assembly
 }
 
-if (-not $integrationPassed) {
-    throw 'No passing RetailFlow integration test was reported.'
+if ($Coverage) {
+    & "$PSScriptRoot/coverage-summary.ps1" -ResultsDirectory $resultsDirectory.FullName
 }

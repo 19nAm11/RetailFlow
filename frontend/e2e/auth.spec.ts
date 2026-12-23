@@ -2,6 +2,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
+import { addOrderItem } from './support/orders';
 
 const issuer = 'https://identity.retailflow.test/';
 const clientId = 'retailflow-browser-test';
@@ -2334,19 +2335,6 @@ async function orderCatalog(page: Page) {
       },
     });
   });
-}
-
-async function addOrderItem(page: Page, item: (typeof orderProducts)[number]) {
-  await page.getByRole('button', { name: 'Add product' }).click();
-  const picker = page.getByRole('dialog', { name: 'Add a product' });
-  await picker.getByLabel('Search products').fill(item.sku);
-  await picker.getByRole('button', { name: 'Search', exact: true }).click();
-  await expect(
-    picker.getByLabel('Product', { exact: true }).getByRole('option'),
-  ).toHaveCount(2);
-  await picker.getByLabel('Product', { exact: true }).selectOption(item.id);
-  await picker.getByRole('button', { name: 'Add to order' }).click();
-  await expect(picker).toHaveCount(0);
 }
 
 const serverOrder = {
