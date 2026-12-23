@@ -124,12 +124,17 @@ function pageStatus(sample: boolean, origin: string): Plugin {
 const root = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig(({ command, mode }) => {
-  const env = loadEnv(mode, root, [
-    'VITE_DEMO_MODE',
-    'VITE_PUBLIC_SITE_URL',
-    'VITE_API_BASE_URL',
-    'DEV_',
-  ]);
+  const env: Record<string, string | undefined> =
+    mode === 'stack-e2e'
+      ? {}
+      : mode.endsWith('e2e')
+        ? process.env
+        : loadEnv(mode, root, [
+            'VITE_DEMO_MODE',
+            'VITE_PUBLIC_SITE_URL',
+            'VITE_API_BASE_URL',
+            'DEV_',
+          ]);
   const apiBase = readApiBaseUrl(env.VITE_API_BASE_URL);
 
   const certFile = env.DEV_TLS_CERT_FILE?.trim();
@@ -144,6 +149,7 @@ export default defineConfig(({ command, mode }) => {
 
   return {
     root,
+    envDir: mode.endsWith('e2e') ? false : root,
     cacheDir: mode.endsWith('e2e') ? `node_modules/.vite-${mode}` : undefined,
     plugins: [
       react(),

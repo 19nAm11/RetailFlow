@@ -98,7 +98,12 @@ describe('request feedback', () => {
     });
     expect(retry).toHaveBeenCalledOnce();
     expect(button.disabled).toBe(true);
-    await act(() => reject(new Error('Private API hostname')));
+    await act(async () => {
+      reject(new Error('Private API hostname'));
+      await expect(retry.mock.results[0]?.value).rejects.toThrow(
+        'Private API hostname',
+      );
+    });
     expect(button.disabled).toBe(false);
     expect(target.querySelector('[role="alert"]')?.textContent).toContain(
       'The retry couldn’t finish.',

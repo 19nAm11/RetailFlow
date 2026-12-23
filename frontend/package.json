@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:e2e:stack": "dotnet build ../tests/RetailFlow.IntegrationTests -c Release --artifacts-path ../TestResults/playwright-host -p:RestoreLockedMode=true && playwright test -c playwright.stack.config.ts",
     "test:preview": "node scripts/check-preview.mjs",
     "check": "npm run lint && npm run format:check && npm run typecheck && npm test"
   },
