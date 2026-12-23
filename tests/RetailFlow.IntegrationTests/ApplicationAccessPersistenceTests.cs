@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 using RetailFlow.Application.Access;
 using RetailFlow.Domain.Stores;
@@ -194,6 +196,51 @@ public sealed class ApplicationAccessPersistenceTests(PostgreSqlTestDatabase dat
                 adminMfaSatisfied: true, cancellationToken: cancellationToken));
             Assert.Equal(2, await db.StoreMemberships.CountAsync(cancellationToken));
         });
+
+    [Fact]
+    public Task AccountOnlyAccessChecksAccountStateAndMfaWithoutLoadingStores() =>
+        database.RunAsync(async (options, ct) =>
+        {
+            var commands = new List<string>();
+            var captured = new DbContextOptionsBuilder<RetailFlowDbContext>(options)
+                .AddInterceptors(new CaptureReads(commands)).Options;
+            await using var db = new RetailFlowDbContext(captured);
+            await db.Database.MigrateAsync(ct);
+            var admin = CreateUser("admin", isAdmin: true);
+            var staff = CreateUser("staff");
+            var store = CreateStore("NORTH");
+            db.AddRange(admin, staff, store, Grant(staff, store, StoreRoles.Manager));
+            await db.SaveChangesAsync(ct);
+            var resolver = new ApplicationAccessResolver(db);
+
+            commands.Clear();
+            Assert.Equal(new ApplicationAccess(staff.Id, false, StorePermissions.None),
+                await resolver.ResolveAsync(Issuer, staff.IdentitySubject, adminMfaSatisfied: true, cancellationToken: ct));
+            var sql = Assert.Single(commands);
+            Assert.DoesNotContain("retailflow.stores", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("store_memberships", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(new ApplicationAccess(admin.Id, false, StorePermissions.None),
+                await resolver.ResolveAsync(Issuer, admin.IdentitySubject, cancellationToken: ct));
+            Assert.Equal(new ApplicationAccess(admin.Id, true, StorePermissions.None),
+                await resolver.ResolveAsync(Issuer, admin.IdentitySubject, adminMfaSatisfied: true, cancellationToken: ct));
+
+            admin.DisabledAt = ChangedAt;
+            db.PendingAccess.Add(new PendingAccess { UserId = staff.Id });
+            await db.SaveChangesAsync(ct);
+            Assert.Null(await resolver.ResolveAsync(Issuer, admin.IdentitySubject, adminMfaSatisfied: true, cancellationToken: ct));
+            Assert.Null(await resolver.ResolveAsync(Issuer, staff.IdentitySubject, cancellationToken: ct));
+            Assert.Null(await resolver.ResolveAsync(Issuer, "unknown", cancellationToken: ct));
+        });
+
+    private sealed class CaptureReads(List<string> commands) : DbCommandInterceptor
+    {
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            commands.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+    }
 
     private static UserAccount CreateUser(string subject, string issuer = Issuer, bool isAdmin = false) => new()
     {

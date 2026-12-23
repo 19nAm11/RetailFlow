@@ -1,0 +1,259 @@
+{
+  "run": "573faebe9b9d42539eb5b9951676ff85",
+  "profile": "stress",
+  "startedUtc": "2026-12-22T19:03:18.1813678Z",
+  "soakMinutes": null,
+  "rawSha256": "6899A318ED8227DAA459F4465ACC9A66464D1D8AD86DA641F608F59EAFB95CAC",
+  "platform": {
+    "revision": "cb43ac8791f768547d7b2a93b9eca2c00e1891d8",
+    "dirty": true,
+    "sdk": "10.0.404",
+    "k6": "k6.exe v1.6.1 (commit/2ac2bb560e, go1.25.7, windows/amd64)",
+    "os": "Microsoft Windows 10.0.26300",
+    "apiReplicas": 1,
+    "runtimeAvailableBytes": 33580437504,
+    "logicalProcessors": 16,
+    "docker": "29.10.1 CPU=16 MemoryBytes=16384913408",
+    "postgres": "postgres:19.0-bookworm",
+    "keycloak": "quay.io/keycloak/keycloak:26.8.2",
+    "topology": "Single local Release API over loopback HTTP, Docker PostgreSQL and Keycloak, no Worker, broker or Redis",
+    "workload": {
+      "tests/RetailFlow.IntegrationTests/K6Environment.cs": "BCBBD60A8721FBB70FAB6BF7526595CEA4E198DF0D484B035118C0E18FB0FC9E",
+      "tests/load/seed.sql": "7C1BA03755C5816D67D87365543EFD425C3CF411331766F46D1D38E013B6658E",
+      "tests/RetailFlow.IntegrationTests/IsolatedApiEnvironment.cs": "295DFA7A7C15DE76ADDE32BFD5637C47E90464DA684A5C955F3FD4318C8130B9",
+      "scripts/k6.ps1": "5526585E359AF53E858A635C933BDD8739912D2D2465639FF93895EFA1B89694",
+      "tests/load/baseline.js": "C3D2F61841C6FBE18C7A8AAC24D713FD37BF1516A7E318896A3A5A54BAC946A8",
+      "tests/load/workload.mjs": "74205EF8F86FF40DA2746BEDD0D34FA9A593E31595542C1A0EA0550FE7E67A96"
+    },
+    "cpu": {
+      "Name": "AMD Ryzen 7 H 255 w/ Radeon 780M Graphics      ",
+      "NumberOfCores": 8,
+      "NumberOfLogicalProcessors": 16
+    },
+    "physicalMemoryBytes": 33580437504
+  },
+  "initial": {
+    "valid": true,
+    "databaseBytes": 30439967,
+    "stores": 10,
+    "products": 1000,
+    "balances": 10000,
+    "expectedNewOrders": 0,
+    "orders": 10000,
+    "pending": 0,
+    "keys": 0,
+    "reservations": 0,
+    "movements": 0,
+    "outbox": 0,
+    "mismatches": 0
+  },
+  "after": {
+    "valid": true,
+    "databaseBytes": 33339935,
+    "stores": 10,
+    "products": 1000,
+    "balances": 10000,
+    "expectedNewOrders": 457,
+    "orders": 10457,
+    "pending": 457,
+    "keys": 457,
+    "reservations": 914,
+    "movements": 914,
+    "outbox": 457,
+    "mismatches": 0
+  },
+  "report": {
+    "phase": "stress",
+    "seconds": 80,
+    "elapsed": 80.1330189,
+    "scenarios": {
+      "stress": {
+        "executor": "ramping-vus",
+        "startVUs": 1,
+        "stages": [
+          {
+            "duration": "10s",
+            "target": 10
+          },
+          {
+            "duration": "10s",
+            "target": 20
+          },
+          {
+            "duration": "15s",
+            "target": 40
+          },
+          {
+            "duration": "20s",
+            "target": 40
+          },
+          {
+            "duration": "10s",
+            "target": 10
+          },
+          {
+            "duration": "10s",
+            "target": 10
+          },
+          {
+            "duration": "5s",
+            "target": 0
+          }
+        ],
+        "gracefulRampDown": "8s",
+        "gracefulStop": "10s"
+      }
+    },
+    "targetPeakVUs": 40,
+    "paceMs": 500,
+    "sampledPeakVUs": 40,
+    "scheduled": null,
+    "httpRequests": 3655,
+    "expectedStockConflicts": 92,
+    "unexpectedConflicts": 0,
+    "issued": 3655,
+    "completed": 3655,
+    "dropped": 0,
+    "created": 457,
+    "requestsPerSecond": 45.611659839761764,
+    "errors": 0,
+    "errorRate": 0,
+    "clientMs": {
+      "p(50)": 5,
+      "p(95)": 21,
+      "p(99)": 26,
+      "max": 578
+    },
+    "httpOutcomes": {
+      "200": 3106,
+      "201": 457,
+      "409": 92,
+      "429": 0,
+      "5xx": 0,
+      "transport": 0,
+      "other": 0,
+      "invalid_body": 0
+    },
+    "operations": {
+      "product": {
+        "planned": null,
+        "completed": 913,
+        "requestsPerSecond": 11.393555522216824,
+        "errors": 0,
+        "clientMs": {
+          "p(95)": 6,
+          "p(99)": 8,
+          "max": 98,
+          "p(50)": 4
+        }
+      },
+      "inventory": {
+        "planned": null,
+        "completed": 1462,
+        "requestsPerSecond": 18.244663935904704,
+        "errors": 0,
+        "clientMs": {
+          "p(50)": 4,
+          "p(95)": 6.9500000000000455,
+          "p(99)": 8,
+          "max": 72
+        }
+      },
+      "create": {
+        "planned": null,
+        "completed": 457,
+        "requestsPerSecond": 5.70301738625749,
+        "errors": 0,
+        "clientMs": {
+          "p(50)": 20,
+          "p(95)": 27,
+          "p(99)": 33,
+          "max": 578
+        }
+      },
+      "list": {
+        "planned": null,
+        "completed": 731,
+        "requestsPerSecond": 9.122331967952352,
+        "errors": 0,
+        "clientMs": {
+          "p(50)": 6,
+          "p(95)": 9,
+          "p(99)": 11.700000000000045,
+          "max": 87
+        }
+      },
+      "shortage": {
+        "planned": null,
+        "completed": 92,
+        "requestsPerSecond": 1.1480910274303917,
+        "errors": 0,
+        "clientMs": {
+          "p(50)": 12,
+          "p(95)": 15,
+          "p(99)": 16.81000000000003,
+          "max": 25
+        }
+      }
+    },
+    "failed": []
+  },
+  "windows": [
+    {
+      "duration": "10s",
+      "targetVUs": 10,
+      "minSampledVUs": 1,
+      "maxSampledVUs": 9,
+      "completed": 104,
+      "p95Ms": 31.549999999999983
+    },
+    {
+      "duration": "10s",
+      "targetVUs": 20,
+      "minSampledVUs": 10,
+      "maxSampledVUs": 19,
+      "completed": 290,
+      "p95Ms": 22
+    },
+    {
+      "duration": "15s",
+      "targetVUs": 40,
+      "minSampledVUs": 21,
+      "maxSampledVUs": 39,
+      "completed": 890,
+      "p95Ms": 20
+    },
+    {
+      "duration": "20s",
+      "targetVUs": 40,
+      "minSampledVUs": 40,
+      "maxSampledVUs": 40,
+      "completed": 1600,
+      "p95Ms": 20
+    },
+    {
+      "duration": "10s",
+      "targetVUs": 10,
+      "minSampledVUs": 12,
+      "maxSampledVUs": 38,
+      "completed": 516,
+      "p95Ms": 22
+    },
+    {
+      "duration": "10s",
+      "targetVUs": 10,
+      "minSampledVUs": 10,
+      "maxSampledVUs": 10,
+      "completed": 199,
+      "p95Ms": 20
+    },
+    {
+      "duration": "5s",
+      "targetVUs": 0,
+      "minSampledVUs": 1,
+      "maxSampledVUs": 9,
+      "completed": 56,
+      "p95Ms": 19.25
+    }
+  ]
+}

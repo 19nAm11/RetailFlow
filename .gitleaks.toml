@@ -1,0 +1,14 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+# The "Api" in this source filename triggered the generic rule on three
+# recorded SHA-256 workload digests. No whole report or directory is exempt.
+[[rules.allowlists]]
+description = "Recorded IsolatedApiEnvironment.cs source digests"
+condition = "AND"
+paths = ['''(^|/)docs/test-evidence/(k6|postgresql)/[^/]+\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"tests/RetailFlow\.IntegrationTests/IsolatedApiEnvironment\.cs": "(295DFA7A7C15DE76ADDE32BFD5637C47E90464DA684A5C955F3FD4318C8130B9|92EB80F197EEB37C0B52B1B8713E29FC297DA0A26D31481B2E66E61621EC40D0|C4E6804969A023B10E8888A08F95E7D1B657A7E0118179B3D3EBD4EDC793D9D4)",?\s*$''']

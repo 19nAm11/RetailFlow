@@ -1,0 +1,23 @@
+{
+  "run": "064bcde8eec649c09d1bbb4115ae1986",
+  "profile": "mixed",
+  "startedUtc": "2026-12-22T18:42:09.0155521Z",
+  "revision": "cb43ac8791f768547d7b2a93b9eca2c00e1891d8",
+  "dirty": true,
+  "sdk": "10.0.404",
+  "k6": "k6.exe v1.6.1 (commit/2ac2bb560e, go1.25.7, windows/amd64)",
+  "os": "Microsoft Windows 10.0.26300",
+  "logicalProcessors": 16,
+  "docker": "29.10.1 CPU=16 MemoryBytes=16384909312",
+  "postgres": "postgres:19.0-bookworm",
+  "keycloak": "quay.io/keycloak/keycloak:26.8.2",
+  "topology": "Single local Release API over loopback HTTP, Docker PostgreSQL and Keycloak, no Worker, broker or Redis",
+  "workload": {
+    "scripts/k6.ps1": "CD8E823FEA4C530C12A81773E8C524996A3ED5AC5D160D8269476EF9F6FBC722",
+    "tests/load/baseline.js": "2B477DE9BEE4370432E9777312E90B531397965E965FB55B663FB24EA97E59B8",
+    "tests/load/seed.sql": "7C1BA03755C5816D67D87365543EFD425C3CF411331766F46D1D38E013B6658E",
+    "tests/load/workload.mjs": "79FB79F04F97347082D27F461661D90BDBB38656D558C42C3843A05EB058DA4B",
+    "tests/RetailFlow.IntegrationTests/K6Environment.cs": "17AB5F52511AF2903F8BF32C7DC0A30A8791B1B5969426BAEAC54845476289EC",
+    "tests/RetailFlow.IntegrationTests/IsolatedApiEnvironment.cs": "295DFA7A7C15DE76ADDE32BFD5637C47E90464DA684A5C955F3FD4318C8130B9"
+  }
+}
