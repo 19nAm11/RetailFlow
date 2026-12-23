@@ -4,7 +4,7 @@ See [project status](PROJECT_STATUS.md) for the current checkpoint, publication 
 
 | Area | Documents |
 | --- | --- |
-| Checkpoint J | [Acceptance report](checkpoint-j-acceptance-report.md), [test evidence](final-test-evidence.md), [quality gates](quality-gates.md), [load profiles](k6-baseline.md) |
+| Checkpoint J | [GitHub publication](checkpoint-j-github-publication-report.md), [acceptance report](checkpoint-j-acceptance-report.md), [test evidence](final-test-evidence.md), [quality gates](quality-gates.md), [load profiles](k6-baseline.md) |
 | Checkpoint I+ | [GitHub publication report](checkpoint-i-plus/github-publication-report.md), [Final acceptance matrix](checkpoint-i-plus/final-acceptance.md), [security audit](checkpoint-i-plus/security-audit.md), [backend regression evidence](checkpoint-i-plus/backend-regression.md) |
 | Product | [Requirements](requirements.md), [user stories](user-stories.md), [business rules](business-rules.md) |
 | Registration | [Invitation design, approval and security](checkpoint-i-plus/registration-design.md), [local walkthrough](local-sign-in.md#invite-a-development-user) |
