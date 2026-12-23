@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup Condition="'$(CollectCoverage)' == 'true'">
+    <Include>[RetailFlow.Domain]*,[RetailFlow.Application]*,[RetailFlow.Infrastructure]*,[RetailFlow.Api]*,[RetailFlow.Worker]*</Include>
+    <IncludeTestAssembly>false</IncludeTestAssembly>
+    <ExcludeByFile>**/obj/**/*.cs,**/*.g.cs,**/*.generated.cs,**/*.Designer.cs,**/Migrations/**/*.cs</ExcludeByFile>
+    <SkipAutoProps>true</SkipAutoProps>
+    <CoverletOutputFormat>json,cobertura</CoverletOutputFormat>
+  </PropertyGroup>
+</Project>

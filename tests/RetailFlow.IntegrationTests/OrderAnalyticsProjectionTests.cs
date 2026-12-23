@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -152,21 +153,7 @@ public sealed partial class OrderAnalyticsProjectionTests(PostgreSqlTestDatabase
             var confirmed = await ReadEventAsync(db, seeded.Confirmed, OrderConfirmed.EventType, ct);
             var reserved = await ReadEventAsync(db, seeded.Confirmed, OrderReserved.EventType, ct);
             var marker = await ReadEventAsync(db, seeded.Reserved, OrderReserved.EventType, ct);
-            var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
-            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Database:ConnectionString"] = db.Database.GetConnectionString(),
-                ["Messaging:ConnectionUri"] = broker.ConnectionUri.AbsoluteUri,
-                ["Messaging:ConsumerPrefetch"] = "1"
-            });
-            builder.Services.AddRetailFlowWorkerOptions(builder.Configuration);
-            MessagingMetrics.AddTo(builder.Services);
-            builder.Services.AddRetailFlowPersistence();
-            builder.Services.AddScoped<IAuditEventHandler, ProcessedAuditEventHandler>();
-            builder.Services.AddScoped<OrderAnalyticsEventHandler>();
-            builder.Services.AddHostedService<RabbitMqAuditConsumer>();
-            builder.Services.AddHostedService<RabbitMqOrderAnalyticsConsumer>();
-            using var host = builder.Build();
+            using var host = CreateOrderConsumers(db, broker.ConnectionUri);
             await RabbitMqTopology.DeclareAsync(broker.ConnectionUri.AbsoluteUri, ct);
             var factory = new ConnectionFactory { Uri = broker.ConnectionUri, AutomaticRecoveryEnabled = false };
             await using var connection = await factory.CreateConnectionAsync(ct);
@@ -203,6 +190,30 @@ public sealed partial class OrderAnalyticsProjectionTests(PostgreSqlTestDatabase
                 await host.StopAsync(CancellationToken.None);
             }
         });
+    }
+
+    private static IHost CreateOrderConsumers(RetailFlowDbContext db, Uri broker, IInterceptor? interceptor = null)
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Database:ConnectionString"] = db.Database.GetConnectionString(),
+            ["Messaging:ConnectionUri"] = broker.AbsoluteUri,
+            ["Messaging:ConsumerPrefetch"] = "1"
+        });
+        builder.Services.AddRetailFlowWorkerOptions(builder.Configuration);
+        MessagingMetrics.AddTo(builder.Services);
+        builder.Services.AddRetailFlowPersistence();
+        builder.Services.AddScoped<IAuditEventHandler, ProcessedAuditEventHandler>();
+        builder.Services.AddScoped<OrderAnalyticsEventHandler>();
+        builder.Services.AddHostedService<RabbitMqAuditConsumer>();
+        builder.Services.AddHostedService<RabbitMqOrderAnalyticsConsumer>();
+        if (interceptor is not null)
+        {
+            builder.Services.ConfigureDbContext<RetailFlowDbContext>(o => o.AddInterceptors(interceptor));
+        }
+
+        return builder.Build();
     }
 
     private static async Task<(Guid Reserved, Guid Confirmed, Guid Cancelled, Guid Expired)> SeedOrdersAsync(

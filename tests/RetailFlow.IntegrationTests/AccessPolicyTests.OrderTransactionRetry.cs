@@ -18,8 +18,10 @@ public sealed partial class AccessPolicyTests
     [InlineData(PostgresErrorCodes.SerializationFailure, 1, 2, true)]
     [InlineData(PostgresErrorCodes.DeadlockDetected, 3, 3, false)]
     [InlineData(PostgresErrorCodes.QueryCanceled, 1, 1, false)]
-    public Task OrderCreationRetriesOnlySelectedAbortedTransactions(string sqlState, int failures, int attempts, bool succeeds) =>
-        RunAsync(async (db, api, ct) =>
+    public Task OrderCreationRetriesOnlySelectedAbortedTransactions(string sqlState, int failures, int attempts, bool succeeds)
+    {
+        var diagnostics = new OrderReservationDiagnostics();
+        return RunAsync(async (db, api, ct) =>
         {
             var (storeId, subject) = await SeedOrderCreationAsync(db, ct);
             var token = api.Token(subject);
@@ -27,6 +29,10 @@ public sealed partial class AccessPolicyTests
             await InjectOrderCommitFailureAsync(db, OrderReserved.EventType, sqlState, failures, ct);
             using var response = await SubmitOrderAsync(api, storeId, token, ct, key: "transaction-retry", reverse: true);
             Assert.Equal(attempts, await ReadCommitAttemptsAsync(db, ct));
+            Assert.Equal(attempts - 1, diagnostics.Retries);
+            Assert.Equal(failures, diagnostics.Signals.Count(s => s.Kind != "retry"));
+            Assert.Equal(sqlState == PostgresErrorCodes.DeadlockDetected ? failures : 0, diagnostics.Deadlocks);
+            Assert.All(diagnostics.Signals, signal => Assert.Equal(("transaction-retry", sqlState), (signal.Key, signal.SqlState)));
             if (!succeeds)
             {
                 await AssertOrderProblemAsync(response, HttpStatusCode.ServiceUnavailable, "service-unavailable", ct);
@@ -42,7 +48,8 @@ public sealed partial class AccessPolicyTests
             using var replay = await SubmitOrderAsync(api, storeId, token, ct, key: "transaction-retry");
             Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
             await AssertSingleCommittedCartAsync(db, ct);
-        });
+        }, configureServices: diagnostics.Configure);
+    }
 
     [Fact]
     public Task OrderConfirmationRetriesADeadlockWithoutReapplyingStock() => RunAsync(async (db, api, ct) =>
@@ -66,6 +73,7 @@ public sealed partial class AccessPolicyTests
     [Fact]
     public Task OrderLockTimeoutRollsBackEarlierLinesWithoutRetry()
     {
+        var diagnostics = new OrderReservationDiagnostics();
         var probe = new InventoryWriteProbe("UPDATE retailflow.inventory", expectedAttempts: 1);
         return RunAsync(async (db, api, ct) =>
         {
@@ -87,13 +95,17 @@ public sealed partial class AccessPolicyTests
             using var response = await SubmitOrderAsync(api, storeId, token, timeout.Token, key: "stock-lock-timeout", reverse: true);
             await AssertOrderProblemAsync(response, HttpStatusCode.ServiceUnavailable, "service-unavailable", ct);
             Assert.Equal(2, probe.Attempts);
+            Assert.Equal(new[] { OrderFirstProduct, OrderLastProduct }, diagnostics.Updates("stock-lock-timeout"));
+            Assert.Equal(1, diagnostics.Timeouts);
+            Assert.Equal(0, diagnostics.Retries);
+            Assert.Equal(PostgresErrorCodes.LockNotAvailable, Assert.Single(diagnostics.Signals).SqlState);
             await AssertNoOrderStateAsync(db, baseline, ct);
 
             await barrier.RollbackAsync(ct);
             using var retry = await SubmitOrderAsync(api, storeId, token, ct, key: "stock-lock-timeout");
             Assert.Equal(HttpStatusCode.Created, retry.StatusCode);
             await AssertSingleCommittedCartAsync(db, ct);
-        }, probe);
+        }, probe, configureServices: diagnostics.Configure);
     }
 
     [Fact]

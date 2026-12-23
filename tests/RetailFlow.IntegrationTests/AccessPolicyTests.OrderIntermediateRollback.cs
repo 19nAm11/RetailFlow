@@ -56,6 +56,7 @@ public sealed partial class AccessPolicyTests
                 """).SingleAsync(ct);
             Assert.Equal(1L, hits);
             Assert.Equal(baseline, await CaptureOrderWriteStateAsync(db, ct));
+            await AssertStockInvariantsAsync(db, ct);
             if (!creating)
             {
                 var active = await db.StockReservations.AsNoTracking().ToListAsync(ct);
@@ -76,6 +77,7 @@ public sealed partial class AccessPolicyTests
                 await AssertRecoveredClosureAsync(db, orderId, unrelatedId, target, ct);
             }
 
+            await AssertStockInvariantsAsync(db, ct);
             var afterCommit = await CaptureOrderWriteStateAsync(db, ct);
             using var replay = await SendAsync();
             Assert.Equal(HttpStatusCode.OK, replay.StatusCode);

@@ -287,29 +287,8 @@ public sealed partial class AccessPolicyTests
         return $"{path}&cursor={Uri.EscapeDataString(cursor)}";
     }
 
-    private static async Task AssertContractProblemAsync(HttpResponseMessage response, HttpStatusCode status, CancellationToken ct, string? code = null)
-    {
-        Assert.Equal(status, response.StatusCode);
-        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        Assert.Equal((int)status, body.RootElement.GetProperty("status").GetInt32());
-        var expectedCode = code ?? status switch
-        {
-            HttpStatusCode.Unauthorized => "authentication-required",
-            HttpStatusCode.Forbidden => "forbidden",
-            HttpStatusCode.NotFound => "not-found",
-            _ => "validation-failed"
-        };
-        Assert.Equal(expectedCode, body.RootElement.GetProperty("code").GetString());
-        Assert.Equal($"/api/v1/problems/{expectedCode}", body.RootElement.GetProperty("type").GetString());
-        Assert.False(string.IsNullOrWhiteSpace(body.RootElement.GetProperty("title").GetString()));
-        Assert.False(string.IsNullOrWhiteSpace(body.RootElement.GetProperty("detail").GetString()));
-        var correlationId = Assert.Single(response.Headers.GetValues("X-Correlation-ID"));
-        Assert.True(Guid.TryParseExact(correlationId, "D", out var id) && id != Guid.Empty);
-        Assert.Equal(correlationId, body.RootElement.GetProperty("correlationId").GetString());
-        Assert.Equal($"urn:uuid:{correlationId}", body.RootElement.GetProperty("instance").GetString());
-        Assert.True(response.Headers.CacheControl?.NoStore);
-    }
+    private static Task AssertContractProblemAsync(HttpResponseMessage response, HttpStatusCode status, CancellationToken ct, string? code = null) =>
+        HttpContract.ProblemAsync(response, status, ct, code);
 
     private enum AccessLevel { Denied, Account, Store, Admin }
 }

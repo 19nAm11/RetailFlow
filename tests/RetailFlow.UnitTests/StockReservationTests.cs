@@ -1,13 +1,36 @@
 using RetailFlow.Domain.Inventory;
 using RetailFlow.Domain.Orders;
 using Xunit;
+using static RetailFlow.Tests.Shared.RetailFixture;
 
 namespace RetailFlow.UnitTests;
 
 public sealed class StockReservationTests
 {
-    private static readonly DateTime CreatedAt = new(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
-    private static readonly DateTime ExpiresAt = CreatedAt.AddMinutes(15);
+    [Fact]
+    public void FailedManualDecisionsAtTheDeadlineLeaveTheHoldForLateWorkerExpiry()
+    {
+        var deadline = CreatedAt.AddMinutes(7).AddMicroseconds(1);
+        var order = BuildOrder(expiresAt: deadline);
+        var hold = new StockReservation(order, BuildBalance(onHand: 1));
+
+        Assert.Throws<InvalidOperationException>(() => order.Expire(deadline.AddMicroseconds(-1)));
+        Assert.Throws<InvalidOperationException>(() => order.Confirm(ClosingUserId, deadline));
+        Assert.Throws<InvalidOperationException>(() => order.Cancel(ClosingUserId, deadline));
+        Assert.Equal(StockReservationState.Active, hold.State);
+        Assert.Equal(deadline, hold.ExpiresAtUtc);
+        Assert.Null(hold.ClosedAtUtc);
+
+        var recoveredAt = deadline.AddHours(2);
+        Assert.True(order.Expire(recoveredAt, out var movement));
+        Assert.Equal(InventoryMovementKind.Release, movement);
+        Assert.False(order.Expire(recoveredAt.AddMinutes(1), out var replay));
+        Assert.Null(replay);
+        Assert.Null(order.ClosedByUserId);
+        Assert.Equal(StockReservationState.Released, hold.State);
+        Assert.Equal(deadline, hold.ExpiresAtUtc);
+        Assert.Equal(recoveredAt, hold.ClosedAtUtc);
+    }
 
     [Fact]
     public void ReservationUsesItsOrderLineAndOriginalDeadline()
@@ -30,8 +53,8 @@ public sealed class StockReservationTests
     public void InventoryMustMatchTheOrderStoreAndProduct()
     {
         var (order, inventory) = CreateBalanceAndOrder();
-        var differentStore = new InventoryBalance(Guid.NewGuid(), inventory.ProductId, CreatedAt);
-        var differentProduct = new InventoryBalance(inventory.StoreId, Guid.NewGuid(), CreatedAt);
+        var differentStore = new InventoryBalance(OtherStoreId, inventory.ProductId, CreatedAt);
+        var differentProduct = new InventoryBalance(inventory.StoreId, ProductId(2), CreatedAt);
 
         Assert.Equal("inventory", Assert.Throws<ArgumentException>(() => new StockReservation(order, differentStore)).ParamName);
         Assert.Equal("inventory", Assert.Throws<ArgumentException>(() => new StockReservation(order, differentProduct)).ParamName);
@@ -83,9 +106,8 @@ public sealed class StockReservationTests
 
     private static (Order Order, InventoryBalance Inventory) CreateBalanceAndOrder()
     {
-        var inventory = new InventoryBalance(Guid.NewGuid(), Guid.NewGuid(), CreatedAt, onHand: 10);
-        var order = new Order(Guid.NewGuid(), inventory.StoreId, Guid.NewGuid(), CreatedAt, ExpiresAt,
-            [new OrderItem(inventory.ProductId, 3, 1m)]);
+        var inventory = BuildBalance(onHand: 10);
+        var order = BuildOrder([new OrderItem(inventory.ProductId, 3, 1m)]);
         return (order, inventory);
     }
 }

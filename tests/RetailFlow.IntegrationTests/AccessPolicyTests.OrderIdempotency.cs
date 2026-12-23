@@ -6,7 +6,9 @@ using Npgsql;
 using RetailFlow.Api.Orders;
 using RetailFlow.Application.Access;
 using RetailFlow.Application.Orders;
+using RetailFlow.Domain.Catalog;
 using RetailFlow.Domain.Inventory;
+using RetailFlow.Infrastructure.Persistence;
 using Xunit;
 
 namespace RetailFlow.IntegrationTests;
@@ -42,13 +44,56 @@ public sealed partial class AccessPolicyTests
         Assert.All(claims, row => Assert.Equal((key, OrderCreationRequestHash.Operation), (row.IdempotencyKey, row.Operation)));
     });
 
+    [Fact]
+    public Task SameKeyReplaysIdenticalBodyAndRejectsChangedProductWithoutReplacingTheBinding() => RunAsync(async (db, api, ct) =>
+    {
+        const string key = "repeat-cart";
+        var (storeId, subject) = await SeedOrderCreationAsync(db, ct);
+        var token = api.Token(subject);
+        var alternate = new Product(SeedId.Product("ALTERNATE"), "ALTERNATE", "Alternative", null, 4.75m, CreatedAt);
+        db.AddRange(alternate, new InventoryBalance(storeId, alternate.Id, CreatedAt, onHand: 10));
+        await db.SaveChangesAsync(ct);
+
+        var initial = await CaptureOrderWriteStateAsync(db, ct);
+        using var missing = await SubmitOrderAsync(api, storeId, token, ct, key: null);
+        await AssertOrderProblemAsync(missing, HttpStatusCode.BadRequest, "invalid-idempotency-key", ct);
+        using var error = JsonDocument.Parse(await missing.Content.ReadAsByteArrayAsync(ct));
+        Assert.Single(error.RootElement.GetProperty("errors").GetProperty("idempotencyKey").EnumerateArray());
+        Assert.Equal(initial, await CaptureOrderWriteStateAsync(db, ct));
+
+        using var first = await SubmitOrderAsync(api, storeId, token, ct, key);
+        var created = await AssertSubmissionAsync(first, storeId, replay: false, ct);
+        await AssertOnlyOrderBindingAsync(db, storeId, created.GetProperty("id").GetGuid(), key, ct);
+        var committed = await CaptureOrderWriteStateAsync(db, ct);
+        using var identical = await SubmitOrderAsync(api, storeId, token, ct, key);
+        Assert.True(JsonElement.DeepEquals(created, await AssertSubmissionAsync(identical, storeId, replay: true, ct)));
+        Assert.Equal(committed, await CaptureOrderWriteStateAsync(db, ct));
+
+        // Changing only the product, with the same price and sufficient stock, is a distinct intent.
+        using var changed = await SubmitOrderAsync(api, storeId, token, ct, key, lastProduct: alternate.Id);
+        await AssertOrderProblemAsync(changed, HttpStatusCode.Conflict, "idempotency-conflict", ct);
+        Assert.Equal(committed, await CaptureOrderWriteStateAsync(db, ct));
+        using var original = await SubmitOrderAsync(api, storeId, token, ct, key, reverse: true);
+        Assert.True(JsonElement.DeepEquals(created, await AssertSubmissionAsync(original, storeId, replay: true, ct)));
+        Assert.Equal(committed, await CaptureOrderWriteStateAsync(db, ct));
+        Assert.Equal(5, new[] { missing, first, identical, changed, original }.Select(ReadCorrelation).Distinct().Count());
+    });
+
+    [Fact]
+    public Task TenByteIdenticalOrderSubmissionsReturnOneCreationAndNineReplays() =>
+        RunConcurrentSubmissionsAsync(3, 3, HttpStatusCode.Created, HttpStatusCode.OK, reorder: false);
+
     [Theory]
     [InlineData(3, 3, HttpStatusCode.Created, HttpStatusCode.OK)]
     [InlineData(3, 4, HttpStatusCode.Created, HttpStatusCode.Conflict)]
     [InlineData(11, 3, HttpStatusCode.Conflict, HttpStatusCode.OK)]
     [InlineData(3, 3, HttpStatusCode.InternalServerError, HttpStatusCode.OK)]
     public Task TenConcurrentOrdersWithTheSameKeyCommitAndReserveOnce(int firstQuantity, int retryQuantity,
-        HttpStatusCode firstStatus, HttpStatusCode duplicateStatus) => RunAsync(async (db, api, ct) =>
+        HttpStatusCode firstStatus, HttpStatusCode duplicateStatus) =>
+        RunConcurrentSubmissionsAsync(firstQuantity, retryQuantity, firstStatus, duplicateStatus, reorder: true);
+
+    private Task RunConcurrentSubmissionsAsync(int firstQuantity, int retryQuantity,
+        HttpStatusCode firstStatus, HttpStatusCode duplicateStatus, bool reorder) => RunAsync(async (db, api, ct) =>
     {
         const int retryCount = 9;
         const string key = "concurrent-key";
@@ -100,7 +145,7 @@ public sealed partial class AccessPolicyTests
             {
                 await PostgreSqlTestDatabase.WaitForBlockedStatementsAsync(db, "UPDATE retailflow.inventory", ct);
                 requests.AddRange(Enumerable.Range(0, retryCount).Select(index =>
-                    SubmitOrderAsync(api, storeId, token, ct, key, reverse: index % 2 == 0, lastQuantity: retryQuantity)));
+                    SubmitOrderAsync(api, storeId, token, ct, key, reverse: reorder && index % 2 == 0, lastQuantity: retryQuantity)));
 
                 await PostgreSqlTestDatabase.WaitForBlockedStatementsAsync(db, "INSERT INTO retailflow.idempotency_records", ct, retryCount);
                 Assert.All(requests, request => Assert.False(request.IsCompleted));
@@ -127,7 +172,8 @@ public sealed partial class AccessPolicyTests
             }
 
             var winner = Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Created);
-            Assert.Equal("false", Assert.Single(winner.Headers.GetValues(CreateOrderRequest.ReplayHeader)));
+            Assert.Equal(retryCount + 1, responses.Select(ReadCorrelation).Distinct().Count());
+            var order = await AssertSubmissionAsync(winner, storeId, replay: false, ct);
             var committedBody = await winner.Content.ReadAsStringAsync(ct);
             var duplicates = responses.Skip(1).Where(response => response != winner).ToArray();
             Assert.Equal(firstStatus == HttpStatusCode.Created ? retryCount : retryCount - 1, duplicates.Length);
@@ -140,23 +186,13 @@ public sealed partial class AccessPolicyTests
                 }
                 else
                 {
-                    Assert.Equal("true", Assert.Single(duplicate.Headers.GetValues(CreateOrderRequest.ReplayHeader)));
+                    await AssertSubmissionAsync(duplicate, storeId, replay: true, ct);
                     Assert.Equal(winner.Headers.Location, duplicate.Headers.Location);
                     Assert.Equal(committedBody, await duplicate.Content.ReadAsStringAsync(ct));
                 }
             }
 
-            using var body = JsonDocument.Parse(committedBody);
-            var orderId = body.RootElement.GetProperty("id").GetGuid();
-            var binding = await db.IdempotencyRecords.AsNoTracking().SingleAsync(ct);
-            Assert.Equal(("completed", orderId, key), (binding.Status, binding.OrderId, binding.IdempotencyKey));
-            Assert.Equal(orderId, (await db.Orders.AsNoTracking().SingleAsync(ct)).Id);
-            Assert.Equal(new[] { 2, 3 }, await db.StockReservations.AsNoTracking().OrderBy(row => row.ProductId)
-                .Select(row => row.Item.Quantity).ToArrayAsync(ct));
-            Assert.Equal(new[] { 2, 3 }, await db.InventoryMovements.OrderBy(row => row.ProductId)
-                .Select(row => row.ReservedAfter - row.ReservedBefore).ToArrayAsync(ct));
-            Assert.Equal(orderId, (await db.OutboxEvents.AsNoTracking().SingleAsync(ct)).OrderId);
-            Assert.Equal(new[] { 2, 3 }, await db.Inventory.OrderBy(row => row.ProductId).Select(row => row.Reserved).ToArrayAsync(ct));
+            await AssertOnlyOrderBindingAsync(db, storeId, order.GetProperty("id").GetGuid(), key, ct);
         }
         finally
         {
@@ -166,4 +202,39 @@ public sealed partial class AccessPolicyTests
             }
         }
     });
+
+    private static async Task<JsonElement> AssertSubmissionAsync(HttpResponseMessage response, Guid storeId,
+        bool replay, CancellationToken ct)
+    {
+        var body = await HttpContract.SuccessAsync(response, replay ? HttpStatusCode.OK : HttpStatusCode.Created, ct);
+        WireDto.Order(body);
+        Assert.Equal(storeId, body.GetProperty("storeId").GetGuid());
+        Assert.Equal("reserved", body.GetProperty("status").GetString());
+        Assert.Equal(replay ? "true" : "false", Assert.Single(response.Headers.GetValues(CreateOrderRequest.ReplayHeader)));
+        var orderId = body.GetProperty("id").GetGuid();
+        Assert.Equal($"{StoreCollection}/{storeId}/orders/{orderId}", response.Headers.Location?.OriginalString);
+        return body;
+    }
+
+    private static async Task AssertOnlyOrderBindingAsync(RetailFlowDbContext db, Guid storeId, Guid orderId, string key, CancellationToken ct)
+    {
+        Assert.Equal(2, await db.StockReservations.CountAsync(ct));
+        Assert.Equal(2, await db.InventoryMovements.CountAsync(ct));
+        await AssertStockInvariantsAsync(db, ct);
+        var binding = await db.IdempotencyRecords.AsNoTracking().SingleAsync(ct);
+        Assert.Equal(("completed", "orders.create", key, storeId, orderId, 201),
+            (binding.Status, binding.Operation, binding.IdempotencyKey, binding.StoreId, binding.OrderId, binding.ResponseStatus));
+        Assert.NotNull(binding.CompletedAtUtc);
+        Assert.Equal(new[] { 2, 3 }, await db.StockReservations.AsNoTracking().OrderBy(row => row.ProductId)
+            .Select(row => row.Item.Quantity).ToArrayAsync(ct));
+        Assert.Equal(new[] { 2, 3 }, await db.InventoryMovements.OrderBy(row => row.ProductId)
+            .Select(row => row.ReservedAfter - row.ReservedBefore).ToArrayAsync(ct));
+        Assert.Equal(orderId, await db.Orders.Select(row => row.Id).SingleAsync(ct));
+        Assert.Equal(orderId, await db.OrderEvents.Select(row => row.OrderId).SingleAsync(ct));
+        Assert.Equal(orderId, await db.OutboxEvents.Select(row => row.OrderId).SingleAsync(ct));
+        var balances = await db.Inventory.AsNoTracking().ToArrayAsync(ct);
+        Assert.All(balances, row => Assert.Equal(10, row.OnHand));
+        Assert.Equal(new[] { (OrderFirstProduct, 2), (OrderLastProduct, 3) },
+            balances.Where(row => row.Reserved > 0).OrderBy(row => row.ProductId).Select(row => (row.ProductId, row.Reserved)));
+    }
 }

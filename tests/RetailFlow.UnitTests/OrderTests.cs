@@ -2,24 +2,19 @@ using RetailFlow.Domain.Catalog;
 using RetailFlow.Domain.Inventory;
 using RetailFlow.Domain.Orders;
 using Xunit;
+using static RetailFlow.Tests.Shared.RetailFixture;
 
 namespace RetailFlow.UnitTests;
 
 public sealed class OrderTests
 {
-    private static readonly DateTime CreatedAt = new(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
-    private static readonly DateTime ExpiresAt = CreatedAt.AddMinutes(15);
-    private static readonly Guid StoreId = Guid.NewGuid();
-    private static readonly Guid CreatorId = Guid.NewGuid();
-    private static readonly Guid ClosingUserId = Guid.NewGuid();
-
     [Fact]
     public void NewOrderStartsReservedAndCalculatesExactUsdTotalsFromItsSnapshots()
     {
-        var id = Guid.NewGuid();
-        var product = new Product(Guid.NewGuid(), "RF-001", "Bottle", null, 19.99m, CreatedAt);
+        var id = OrderId;
+        var product = new Product(ProductId(1), "RF-001", "Bottle", null, 19.99m, CreatedAt);
         var order = new Order(id, StoreId, CreatorId, CreatedAt, ExpiresAt,
-            [new OrderItem(product.Id, 3, product.UnitPrice), new OrderItem(Guid.NewGuid(), 2, 0.05m)]);
+            [new OrderItem(product.Id, 3, product.UnitPrice), new OrderItem(ProductId(2), 2, 0.05m)]);
 
         product.SetUnitPrice(21.49m, CreatedAt.AddMinutes(1));
 
@@ -42,12 +37,53 @@ public sealed class OrderTests
     }
 
     [Fact]
+    public void ClosingOneOrderDoesNotAffectAnotherBuildOfTheSameFixture()
+    {
+        var first = BuildOrder();
+        var second = BuildOrder();
+        Assert.Equal(first.Id, second.Id);
+        Assert.NotSame(first.Items[0], second.Items[0]);
+
+        Assert.True(first.Confirm(ClosingUserId, CreatedAt));
+        AssertStillReserved(second);
+        Assert.True(second.Cancel(ClosingUserId, CreatedAt));
+        Assert.Equal(OrderStatus.Confirmed, first.Status);
+    }
+
+    [Theory]
+    [InlineData(OrderStatus.Confirmed, StockReservationState.Consumed)]
+    [InlineData(OrderStatus.Cancelled, StockReservationState.Released)]
+    [InlineData(OrderStatus.Expired, StockReservationState.Released)]
+    public void ClosingAMultiLineOrderPreservesEachSnapshotAndClosesAllHoldsTogether(
+        OrderStatus target, StockReservationState expected)
+    {
+        var order = BuildOrder([new OrderItem(ProductId(2), 7, 0.10m), new OrderItem(ProductId(1), 3, 2.35m)]);
+        var first = new StockReservation(order, BuildBalance(onHand: 3, productNumber: 1));
+        var second = new StockReservation(order, BuildBalance(onHand: 7, productNumber: 2));
+        var decision = target == OrderStatus.Expired ? ExpiresAt : ExpiresAt.AddMicroseconds(-1);
+
+        Assert.True(Transition(order, target, decision, ClosingUserId, out _));
+        Assert.False(Transition(order, target, ExpiresAt.AddDays(1), CreatorId, out var replay));
+
+        Assert.Null(replay);
+        Assert.Equal((3, 2.35m, 7.05m), (first.Quantity, first.Item.UnitPrice, first.Item.LineTotal));
+        Assert.Equal((7, 0.10m, 0.70m), (second.Quantity, second.Item.UnitPrice, second.Item.LineTotal));
+        Assert.Equal(7.75m, order.TotalAmount);
+        Assert.All(new[] { first, second }, hold =>
+        {
+            Assert.Equal(expected, hold.State);
+            Assert.Equal(decision, hold.ClosedAtUtc);
+            Assert.Equal(ExpiresAt, hold.ExpiresAtUtc);
+        });
+    }
+
+    [Fact]
     public void ChangingTheSourceCollectionCannotChangeTheOrderItems()
     {
-        var original = new OrderItem(Guid.NewGuid(), 2, 3m);
-        var replacement = new OrderItem(Guid.NewGuid(), 7, 1m);
+        var original = new OrderItem(ProductId(1), 2, 3m);
+        var replacement = new OrderItem(ProductId(2), 7, 1m);
         var cart = new List<OrderItem> { original };
-        var order = CreateOrder(cart);
+        var order = BuildOrder(cart);
 
         cart[0] = replacement;
         cart.Add(replacement);
@@ -63,34 +99,34 @@ public sealed class OrderTests
     [Fact]
     public void OrdersRequireValidOwnershipAndAtLeastOneDistinctItem()
     {
-        var item = new OrderItem(Guid.NewGuid(), 1, 1m);
+        var item = new OrderItem(ProductId(1), 1, 1m);
         OrderItem[] cart = [item];
 
         Assert.Equal("id", Assert.Throws<ArgumentException>(() =>
             new Order(Guid.Empty, StoreId, CreatorId, CreatedAt, ExpiresAt, cart)).ParamName);
         Assert.Equal("storeId", Assert.Throws<ArgumentException>(() =>
-            new Order(Guid.NewGuid(), Guid.Empty, CreatorId, CreatedAt, ExpiresAt, cart)).ParamName);
+            new Order(OrderId, Guid.Empty, CreatorId, CreatedAt, ExpiresAt, cart)).ParamName);
         Assert.Equal("createdByUserId", Assert.Throws<ArgumentException>(() =>
-            new Order(Guid.NewGuid(), StoreId, Guid.Empty, CreatedAt, ExpiresAt, cart)).ParamName);
+            new Order(OrderId, StoreId, Guid.Empty, CreatedAt, ExpiresAt, cart)).ParamName);
         Assert.Equal("items", Assert.Throws<ArgumentNullException>(() =>
-            new Order(Guid.NewGuid(), StoreId, CreatorId, CreatedAt, ExpiresAt, null!)).ParamName);
-        Assert.Equal("items", Assert.Throws<ArgumentException>(() => CreateOrder([])).ParamName);
-        Assert.Equal("items", Assert.Throws<ArgumentException>(() => CreateOrder([null!])).ParamName);
+            new Order(OrderId, StoreId, CreatorId, CreatedAt, ExpiresAt, null!)).ParamName);
+        Assert.Equal("items", Assert.Throws<ArgumentException>(() => BuildOrder([])).ParamName);
+        Assert.Equal("items", Assert.Throws<ArgumentException>(() => BuildOrder([null!])).ParamName);
         Assert.Equal("items", Assert.Throws<ArgumentException>(() =>
-            CreateOrder([item, new OrderItem(item.ProductId, 2, 1m)])).ParamName);
+            BuildOrder([item, new OrderItem(item.ProductId, 2, 1m)])).ParamName);
     }
 
     [Fact]
     public void OrderTotalAcceptsItsMaximumAndRejectsAnAdditionalCent()
     {
-        var first = new OrderItem(Guid.NewGuid(), 1_000_000, Product.MaxUnitPrice);
-        var second = new OrderItem(Guid.NewGuid(), 1, 9_999.99m);
-        var order = CreateOrder([first, second]);
+        var first = new OrderItem(ProductId(1), 1_000_000, Product.MaxUnitPrice);
+        var second = new OrderItem(ProductId(2), 1, 9_999.99m);
+        var order = BuildOrder([first, second]);
 
         Assert.Equal(Order.MaxTotalAmount, order.TotalAmount);
         Assert.Equal("items", Assert.Throws<ArgumentOutOfRangeException>(() =>
-            CreateOrder([first, second, new OrderItem(Guid.NewGuid(), 1, 0.01m)])).ParamName);
-        Assert.Equal(0m, CreateOrder([new OrderItem(Guid.NewGuid(), 1, 0m)]).TotalAmount);
+            BuildOrder([first, second, new OrderItem(ProductId(3), 1, 0.01m)])).ParamName);
+        Assert.Equal(0m, BuildOrder([new OrderItem(ProductId(1), 1, 0m)]).TotalAmount);
     }
 
     [Theory]
@@ -105,7 +141,7 @@ public sealed class OrderTests
     [InlineData(OrderStatus.Expired, 1, InventoryMovementKind.Release)]
     public void ReservedOrderTransitionObeysTheExactDeadline(OrderStatus target, int ticksFromExpiry, InventoryMovementKind? expectedMovement)
     {
-        var order = CreateOrder();
+        var order = BuildOrder();
         var decision = ExpiresAt.AddTicks(ticksFromExpiry);
         if (expectedMovement is null)
         {
@@ -134,7 +170,7 @@ public sealed class OrderTests
     [InlineData(OrderStatus.Expired, OrderStatus.Expired)]
     public void TerminalOrdersReplayTheSameActionAndRejectEveryOtherAction(OrderStatus terminalStatus, OrderStatus requestedStatus)
     {
-        var order = CreateOrder();
+        var order = BuildOrder();
         var decision = terminalStatus == OrderStatus.Expired ? ExpiresAt : ExpiresAt.AddSeconds(-1);
         var replayTime = ExpiresAt.AddDays(1);
         var item = Assert.Single(order.Items);
@@ -142,7 +178,7 @@ public sealed class OrderTests
         Assert.True(Transition(order, terminalStatus, decision, ClosingUserId, out _));
         if (requestedStatus == terminalStatus)
         {
-            Assert.False(Transition(order, requestedStatus, replayTime, Guid.NewGuid(), out var movement));
+            Assert.False(Transition(order, requestedStatus, replayTime, CreatorId, out var movement));
             Assert.Null(movement);
         }
         else
@@ -167,7 +203,7 @@ public sealed class OrderTests
     [InlineData(OrderStatus.Cancelled)]
     public void ManualTransitionsAcceptCreationTimeAndRequireANonemptyActor(OrderStatus target)
     {
-        var order = CreateOrder();
+        var order = BuildOrder();
         Assert.Equal("actorUserId", Assert.Throws<ArgumentException>(() =>
             Transition(order, target, CreatedAt, Guid.Empty, out _)).ParamName);
         AssertStillReserved(order);
@@ -182,7 +218,7 @@ public sealed class OrderTests
     [InlineData(OrderStatus.Expired)]
     public void AllTransitionsRequireUtcDecisionTimeAtOrAfterCreation(OrderStatus target)
     {
-        var order = CreateOrder();
+        var order = BuildOrder();
         foreach (var kind in new[] { DateTimeKind.Unspecified, DateTimeKind.Local })
         {
             Assert.Equal("decisionAtUtc", Assert.Throws<ArgumentException>(() =>
@@ -202,20 +238,20 @@ public sealed class OrderTests
     public void OrderTransitionProvidesTheInventoryEffectOnce(OrderStatus target, StockReservationState reservationState,
         int afterOnHand, int afterAvailable)
     {
-        var item = new OrderItem(Guid.NewGuid(), 3, 1m);
-        var order = CreateOrder([item]);
-        var stock = new InventoryBalance(StoreId, item.ProductId, CreatedAt, onHand: 10, reserved: 2);
+        var item = new OrderItem(ProductId(1), 3, 1m);
+        var order = BuildOrder([item]);
+        var stock = BuildBalance(onHand: 10, reserved: 2);
         var reservation = new StockReservation(order, stock);
-        stock.ApplyMovement(Guid.NewGuid(), InventoryMovementKind.Reserve, reservation.Quantity, null, Guid.NewGuid(), CreatedAt,
-            actorUserId: CreatorId, orderId: order.Id, eventId: Guid.NewGuid());
+        stock.ApplyMovement(ReserveMovementId, InventoryMovementKind.Reserve, reservation.Quantity, null, CorrelationId, CreatedAt,
+            actorUserId: CreatorId, orderId: order.Id, eventId: ReserveEventId);
         Assert.Equal((10, 5, 5), (stock.OnHand, stock.Reserved, stock.Available));
         Assert.Equal(StockReservationState.Active, reservation.State);
 
         var decision = target == OrderStatus.Expired ? ExpiresAt : ExpiresAt.AddTicks(-1);
         Assert.True(Transition(order, target, decision, ClosingUserId, out var movementKind));
-        var movement = stock.ApplyMovement(Guid.NewGuid(), Assert.IsType<InventoryMovementKind>(movementKind), reservation.Quantity,
-            null, Guid.NewGuid(), decision, actorUserId: order.ClosedByUserId,
-            workerName: target == OrderStatus.Expired ? "reservation-expiry" : null, orderId: order.Id, eventId: Guid.NewGuid());
+        var movement = stock.ApplyMovement(ClosingMovementId, Assert.IsType<InventoryMovementKind>(movementKind), reservation.Quantity,
+            null, ClosingCorrelationId, decision, actorUserId: order.ClosedByUserId,
+            workerName: target == OrderStatus.Expired ? "reservation-expiry" : null, orderId: order.Id, eventId: ClosingEventId);
 
         Assert.Equal((afterOnHand, 2, afterAvailable), (stock.OnHand, stock.Reserved, stock.Available));
         Assert.Equal((afterOnHand - 10, -3), (movement.OnHandDelta, movement.ReservedDelta));
@@ -228,18 +264,18 @@ public sealed class OrderTests
     [Fact]
     public void CreationRequiresUtcTimestampsAndAnExpiryAfterCreation()
     {
-        var order = CreateOrder();
+        var order = BuildOrder();
         var nonUtcCreation = DateTime.SpecifyKind(CreatedAt, DateTimeKind.Unspecified);
         var nonUtcExpiry = DateTime.SpecifyKind(ExpiresAt, DateTimeKind.Local);
 
         Assert.Equal("createdAtUtc", Assert.Throws<ArgumentException>(() =>
-            new Order(Guid.NewGuid(), StoreId, CreatorId, nonUtcCreation, ExpiresAt, order.Items)).ParamName);
+            new Order(OrderId, StoreId, CreatorId, nonUtcCreation, ExpiresAt, order.Items)).ParamName);
         Assert.Equal("expiresAtUtc", Assert.Throws<ArgumentException>(() =>
-            new Order(Guid.NewGuid(), StoreId, CreatorId, CreatedAt, nonUtcExpiry, order.Items)).ParamName);
+            new Order(OrderId, StoreId, CreatorId, CreatedAt, nonUtcExpiry, order.Items)).ParamName);
         Assert.Equal("expiresAtUtc", Assert.Throws<ArgumentOutOfRangeException>(() =>
-            new Order(Guid.NewGuid(), StoreId, CreatorId, CreatedAt, CreatedAt, order.Items)).ParamName);
+            new Order(OrderId, StoreId, CreatorId, CreatedAt, CreatedAt, order.Items)).ParamName);
         Assert.Equal("expiresAtUtc", Assert.Throws<ArgumentOutOfRangeException>(() =>
-            new Order(Guid.NewGuid(), StoreId, CreatorId, CreatedAt, CreatedAt.AddTicks(-1), order.Items)).ParamName);
+            new Order(OrderId, StoreId, CreatorId, CreatedAt, CreatedAt.AddTicks(-1), order.Items)).ParamName);
     }
 
     private static void AssertStillReserved(Order order)
@@ -250,10 +286,6 @@ public sealed class OrderTests
         Assert.Null(order.ClosedAtUtc);
         Assert.Null(order.ClosedByUserId);
     }
-
-    private static Order CreateOrder(IEnumerable<OrderItem>? items = null) =>
-        new(Guid.NewGuid(), StoreId, CreatorId, CreatedAt, ExpiresAt,
-            items ?? [new OrderItem(Guid.NewGuid(), 1, 10m)]);
 
     private static bool Transition(Order order, OrderStatus targetStatus, DateTime decisionAt, Guid actorId,
         out InventoryMovementKind? movementKind) => targetStatus switch

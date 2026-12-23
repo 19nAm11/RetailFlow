@@ -4,14 +4,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -130,43 +124,24 @@ public sealed class StoreCreationTests(PostgreSqlTestDatabase database)
     });
 
     private Task RunAsync(Func<RetailFlowDbContext, StoreApi, UserAccount, CancellationToken, Task> test) =>
-        database.RunAsync(async (options, ct) =>
+        database.RunMigratedAsync(async (db, ct) =>
         {
-            await using var db = new RetailFlowDbContext(options);
-            await db.Database.MigrateAsync(ct);
             var admin = User("local-admin", isAdmin: true);
             db.UserAccounts.Add(admin);
             await db.SaveChangesAsync(ct);
-
-            using var signingKey = RSA.Create(2048);
-            using var host = new WebApplicationFactory<Program>();
             var logs = new ConcurrentQueue<IReadOnlyDictionary<string, object?>>();
-            using var factory = host.WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment(Environments.Production);
-                builder.ConfigureAppConfiguration((_, configuration) =>
-                {
-                    configuration.Sources.Clear();
-                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                    {
-                        ["Database:ConnectionString"] = db.Database.GetConnectionString(),
-                        ["Authentication:Authority"] = Issuer,
-                        ["Authentication:Audience"] = Audience,
-                        ["Authentication:AdminMfaAcr"] = AdminAcr
-                    });
-                });
-                builder.ConfigureLogging(logging => logging.AddProvider(new StoreLogProvider(logs)));
-                builder.ConfigureTestServices(services =>
-                    services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, bearer =>
-                        bearer.BackchannelHttpHandler = new OidcTestBackchannel(Issuer, Issuer, KeyId, signingKey.ExportParameters(false))));
-            });
+
+            using var rsa = RSA.Create(2048);
+            var signingKey = new RsaSecurityKey(rsa) { KeyId = KeyId };
+            await using var factory = new PostgreSqlApiFactory(db, Issuer, Audience, signingKey, AdminAcr, configureServices: services =>
+                services.AddLogging(logging => logging.AddProvider(new StoreLogProvider(logs))));
             using var client = factory.CreateClient();
-            await test(db, new StoreApi(client, new RsaSecurityKey(signingKey) { KeyId = KeyId }, logs), admin, ct);
+            await test(db, new StoreApi(client, signingKey, logs), admin, ct);
         });
 
     private static UserAccount User(string subject, bool isAdmin) => new()
     {
-        Id = Guid.NewGuid(),
+        Id = SeedId.User(Issuer, subject),
         IdentityIssuer = Issuer,
         IdentitySubject = subject,
         IsAdmin = isAdmin,

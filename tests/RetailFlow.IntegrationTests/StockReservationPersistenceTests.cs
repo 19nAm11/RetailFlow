@@ -7,6 +7,7 @@ using RetailFlow.Domain.Stores;
 using RetailFlow.Infrastructure.Persistence;
 using RetailFlow.Infrastructure.Persistence.Entities;
 using Xunit;
+using static RetailFlow.Tests.Shared.RetailFixture;
 
 namespace RetailFlow.IntegrationTests;
 
@@ -14,8 +15,6 @@ namespace RetailFlow.IntegrationTests;
 [Trait("Category", "PostgreSql")]
 public sealed class StockReservationPersistenceTests(PostgreSqlTestDatabase database)
 {
-    private static readonly DateTime CreatedAt = new(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
-    private static readonly DateTime ExpiresAt = CreatedAt.AddMinutes(15);
     private static readonly DateTime ClosedAt = CreatedAt.AddMinutes(1);
 
     [Theory]
@@ -265,17 +264,17 @@ public sealed class StockReservationPersistenceTests(PostgreSqlTestDatabase data
         RetailFlowDbContext db, CancellationToken cancellationToken, bool addReservation = true, decimal unitPrice = 1m)
     {
         await db.Database.MigrateAsync(cancellationToken);
-        var store = new Store(Guid.NewGuid(), "STORE-01", "Store", "Tampa", "FL", "US", CreatedAt);
-        var product = new Product(Guid.NewGuid(), "SKU-01", "Product", null, unitPrice, CreatedAt);
+        var store = new Store(StoreId, "STORE-01", "Store", "Tampa", "FL", "US", CreatedAt);
+        var product = new Product(ProductId(1), "SKU-01", "Product", null, unitPrice, CreatedAt);
         var user = new UserAccount
         {
-            Id = Guid.NewGuid(),
+            Id = CreatorId,
             IdentityIssuer = "https://identity.invalid",
             IdentitySubject = "reservation-test",
             CreatedAt = CreatedAt
         };
-        var balance = new InventoryBalance(store.Id, product.Id, CreatedAt, onHand: 10, reserved: addReservation ? 3 : 0);
-        var order = new Order(Guid.NewGuid(), store.Id, user.Id, CreatedAt, ExpiresAt, [new OrderItem(product.Id, 3, product.UnitPrice)]);
+        var balance = BuildBalance(onHand: 10, reserved: addReservation ? 3 : 0);
+        var order = BuildOrder([new OrderItem(product.Id, 3, product.UnitPrice)]);
         db.AddRange(store, product, user, balance, order);
         if (addReservation)
         {
@@ -293,13 +292,13 @@ public sealed class StockReservationPersistenceTests(PostgreSqlTestDatabase data
         var productId = balance.ProductId;
         if (useOtherStore)
         {
-            var store = new Store(Guid.NewGuid(), "STORE-02", "Other store", "Tampa", "FL", "US", CreatedAt);
+            var store = new Store(OtherStoreId, "STORE-02", "Other store", "Tampa", "FL", "US", CreatedAt);
             db.Stores.Add(store);
             storeId = store.Id;
         }
         else
         {
-            var product = new Product(Guid.NewGuid(), "SKU-02", "Other product", null, 1m, CreatedAt);
+            var product = new Product(ProductId(2), "SKU-02", "Other product", null, 1m, CreatedAt);
             db.Products.Add(product);
             productId = product.Id;
         }

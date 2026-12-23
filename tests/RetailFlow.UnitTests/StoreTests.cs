@@ -1,16 +1,15 @@
 using RetailFlow.Domain.Stores;
 using Xunit;
+using static RetailFlow.Tests.Shared.RetailFixture;
 
 namespace RetailFlow.UnitTests;
 
 public sealed class StoreTests
 {
-    private static readonly DateTime CreatedAt = new(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
-
     [Fact]
     public void NewStoreNormalizesItsDetailsAndStartsActive()
     {
-        var id = Guid.NewGuid();
+        var id = StoreId;
         var store = new Store(id, "  fl_tampa-01  ", " Tampa North ", " Tampa ", " FL ", " us ", CreatedAt);
 
         Assert.Equal(id, store.Id);
@@ -53,7 +52,7 @@ public sealed class StoreTests
         var code = new string('N', Store.MaxCodeLength);
         var name = new string('N', Store.MaxNameLength);
         var location = new string('T', Store.MaxLocationFieldLength);
-        var store = new Store(Guid.NewGuid(), code, name, location, location, "US", CreatedAt);
+        var store = new Store(StoreId, code, name, location, location, "US", CreatedAt);
 
         Assert.Equal(code, store.Code);
         Assert.Equal(name, store.Name);
@@ -160,5 +159,5 @@ public sealed class StoreTests
     }
 
     private static Store CreateStore(string code = "NORTH", DateTime? utc = null) =>
-        new(Guid.NewGuid(), code, "North", "Tampa", null, "US", utc ?? CreatedAt);
+        new(StoreId, code, "North", "Tampa", null, "US", utc ?? CreatedAt);
 }

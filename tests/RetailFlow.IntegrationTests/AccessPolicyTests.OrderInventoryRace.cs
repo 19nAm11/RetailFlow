@@ -51,6 +51,7 @@ public sealed partial class AccessPolicyTests
         Assert.Equal(HttpStatusCode.Created, winner.StatusCode);
         await AssertOrderProblemAsync(loser, HttpStatusCode.Conflict, "insufficient-stock", ct);
 
+        await AssertStockInvariantsAsync(db, ct);
         var balances = await db.Inventory.AsNoTracking().OrderBy(balance => balance.ProductId).ToArrayAsync(ct);
         Assert.Equal(orderFirst ? new[] { (3, 2), (3, 3) } : new[] { (3, 0), (0, 0) },
             balances.Select(balance => (balance.OnHand, balance.Reserved)));
@@ -61,6 +62,12 @@ public sealed partial class AccessPolicyTests
         {
             Assert.Equal(orderFirst ? InventoryMovementKind.Reserve : InventoryMovementKind.Correction, movement.Kind);
             Assert.Equal(envelope.EventId, movement.EventId);
+            Assert.Equal(ReadCorrelation(winner), movement.CorrelationId);
+            Assert.NotEqual(ReadCorrelation(loser), movement.CorrelationId);
+            Assert.Equal(orderFirst ? SeedId.User(Issuer, subject) : manager.Id, movement.ActorUserId);
+            var quantity = movement.ProductId == OrderFirstProduct ? 2 : 3;
+            Assert.Equal((3, 0), (movement.OnHandBefore, movement.ReservedBefore));
+            Assert.Equal(orderFirst ? (3, quantity) : (0, 0), (movement.OnHandAfter, movement.ReservedAfter));
         });
         Assert.Equal(orderFirst ? 1 : 0, await db.Orders.CountAsync(ct));
         Assert.Equal(orderFirst ? 2 : 0, await db.StockReservations.CountAsync(ct));

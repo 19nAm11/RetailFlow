@@ -22,7 +22,7 @@ namespace RetailFlow.IntegrationTests;
 
 [Collection(PostgreSqlTestCollection.Name)]
 [Trait("Category", "PostgreSql")]
-public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database)
+public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database, Xunit.Abstractions.ITestOutputHelper output)
 {
     private static readonly DateTime Deadline = new(2040, 1, 1, 0, 15, 0, DateTimeKind.Utc);
     private static readonly DateTime CreatedAt = Deadline.AddMinutes(-15);
@@ -238,7 +238,7 @@ public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database)
         var rejectFirst = 1;
         var json = new RejectEventPayload<OrderExpired>(IntegrationEventJsonContext.Default.OrderExpired,
             expired => expired.OrderId == due[0].OrderId && Volatile.Read(ref rejectFirst) == 1).CreateContext();
-        using var host = CreateExpiryHost(db, json, new DatabaseClock { UtcNow = Deadline });
+        using var host = BuildExpiryHost(db, json, false, new DatabaseClock { UtcNow = Deadline });
         await host.StartAsync(ct);
         try
         {
@@ -260,19 +260,114 @@ public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database)
         }
     });
 
-    private static IHost CreateExpiryHost(RetailFlowDbContext db, params IInterceptor[] interceptors) =>
-        CreateExpiryHost(db, IntegrationEventJsonContext.Default, interceptors);
+    [Fact]
+    public Task RestartedExpiryHostsReleaseMissedOrderOnce() => database.RunAsync(async (options, ct) =>
+    {
+        await using var db = new RetailFlowDbContext(options);
+        var due = Assert.Single(await SeedAsync(db, ct, Deadline));
+        var clock = new DatabaseClock { UtcNow = Deadline.AddSeconds(-1) };
+        using (var original = CreateExpiryHost(db, clock))
+        {
+            await original.StartAsync(ct);
+            await original.StopAsync(ct);
+        }
+        clock.UtcNow = Deadline.AddMinutes(3);
+        var timed = new DbContextOptionsBuilder<RetailFlowDbContext>(options).AddInterceptors(clock).Options;
+        await using var reads = new RetailFlowDbContext(timed);
+        var closure = new PostgresOrderClosure(reads, timed);
+        var actor = await db.UserAccounts.Select(u => u.Id).SingleAsync(ct);
+        Assert.Equal(OrderClosureOutcome.DeadlineReached, await closure.ConfirmAsync(actor, due.StoreId, due.OrderId, Guid.NewGuid(), ct));
+        Assert.Equal(OrderClosureOutcome.DeadlineReached, await closure.CancelAsync(actor, due.StoreId, due.OrderId, Guid.NewGuid(), ct));
+        Assert.Equal(new[] { 2, 3 }, await ReadReservedAsync(db, ct));
+        Assert.False(await db.OutboxEvents.AnyAsync(ct));
 
-    private static IHost CreateExpiryHost(RetailFlowDbContext db, IntegrationEventJsonContext eventJson, params IInterceptor[] interceptors)
+        using var first = CreateExpiryHost(db, clock);
+        using var second = CreateExpiryHost(db, clock);
+        await Task.WhenAll(first.StartAsync(ct), second.StartAsync(ct));
+        try
+        {
+            await WaitForExpiryAsync(db, due.OrderId, ct);
+        }
+        finally
+        {
+            await Task.WhenAll(first.StopAsync(), second.StopAsync());
+        }
+        Assert.Equal(new[] { 0, 0 }, await ReadReservedAsync(db, ct));
+        Assert.Equal(2, await db.InventoryMovements.CountAsync(ct));
+        Assert.Equal(OrderExpired.EventType, (await db.OutboxEvents.SingleAsync(ct)).EventType);
+        Assert.Equal(1, await db.OrderEvents.CountAsync(ct));
+    });
+
+    [Fact]
+    public Task HundredSimultaneousExpirationsReleaseStockWithinOneMinute() => database.RunAsync(async (options, ct) =>
+    {
+        await using var db = new RetailFlowDbContext(options);
+        await db.Database.MigrateAsync(ct);
+        var deadline = (await ReadClockAsync()).AddSeconds(6);
+        var orders = await SeedOrdersAsync(db, ct, deadline.AddMinutes(-15), Enumerable.Repeat(deadline, 100).ToArray());
+        using var host = BuildExpiryHost(db, IntegrationEventJsonContext.Default, true);
+        var seen = new Dictionary<Guid, DateTime>();
+        await host.StartAsync(ct);
+        try
+        {
+            Assert.True(await ReadClockAsync() < deadline, "Fixture startup missed the common deadline.");
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+            do
+            {
+                // A single PostgreSQL snapshot avoids comparing different commits during the sweep.
+                var released = await db.Database.SqlQueryRaw<Guid>("""
+                    SELECT o.id AS "Value" FROM retailflow.orders o
+                    WHERE o.status = 'expired' AND o.closed_at >= o.expires_at
+                      AND (SELECT count(*) FROM retailflow.inventory_movements m WHERE m.order_id = o.id) = 2
+                      AND NOT EXISTS (
+                          SELECT 1 FROM retailflow.inventory i WHERE i.reserved <> (
+                              SELECT coalesce(sum(li.quantity), 0) FROM retailflow.order_items li
+                              JOIN retailflow.orders p ON p.id = li.order_id
+                              WHERE p.status = 'pending' AND li.product_id = i.product_id AND li.store_id = i.store_id))
+                    """).ToListAsync(ct);
+                var now = await ReadClockAsync();
+                foreach (var id in released)
+                {
+                    seen.TryAdd(id, now);
+                }
+                Assert.True(now <= deadline.AddMinutes(1), $"Only {seen.Count} releases observed by {now:O}.");
+            } while (seen.Count < orders.Length && await timer.WaitForNextTickAsync(ct));
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+        Assert.Equal(orders.Select(o => o.OrderId).Order(), seen.Keys.Order());
+        Assert.Equal(new[] { 0, 0 }, await ReadReservedAsync(db, ct));
+        Assert.Equal(new[] { 300, 300 }, await db.Inventory.Select(row => row.OnHand).ToArrayAsync(ct));
+        var reservations = await db.StockReservations.AsNoTracking().ToListAsync(ct);
+        Assert.Equal(200, reservations.Count);
+        Assert.All(reservations, r => Assert.Equal(StockReservationState.Released, r.State));
+        var expired = await db.OutboxEvents.Where(e => e.EventType == OrderExpired.EventType).Select(e => e.OrderId).ToListAsync(ct);
+        Assert.Equal(orders.Select(o => (Guid?)o.OrderId).Order(), expired.Order());
+        output.WriteLine(JsonSerializer.Serialize(new { deadline, firstObservedUtc = seen }));
+
+        Task<DateTime> ReadClockAsync() =>
+            db.Database.SqlQueryRaw<DateTime>("SELECT clock_timestamp() AS \"Value\"").SingleAsync(ct);
+    }, testTimeout: TimeSpan.FromSeconds(100));
+
+    private static IHost CreateExpiryHost(RetailFlowDbContext db, params IInterceptor[] interceptors) =>
+        BuildExpiryHost(db, IntegrationEventJsonContext.Default, false, interceptors);
+
+    private static IHost BuildExpiryHost(RetailFlowDbContext db, IntegrationEventJsonContext eventJson,
+        bool useDefaults, params IInterceptor[] interceptors)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Database:ConnectionString"] = db.Database.GetConnectionString(),
-            ["Messaging:ConnectionUri"] = "amqp://broker.invalid",
-            ["Operations:ExpiryPollIntervalSeconds"] = "1",
-            ["Operations:ExpiryBatchSize"] = "1"
+            ["Messaging:ConnectionUri"] = "amqp://broker.invalid"
         });
+        if (!useDefaults)
+        {
+            builder.Configuration["Operations:ExpiryPollIntervalSeconds"] = "1";
+            builder.Configuration["Operations:ExpiryBatchSize"] = "1";
+        }
         builder.Services.AddRetailFlowWorkerOptions(builder.Configuration);
         builder.Services.AddRetailFlowPersistence();
         builder.Services.AddSingleton(eventJson);
@@ -284,23 +379,30 @@ public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database)
     private static async Task<OrderExpiryCandidate[]> SeedAsync(RetailFlowDbContext db, CancellationToken ct, params DateTime[] deadlines)
     {
         await db.Database.MigrateAsync(ct);
-        var store = new Store(Guid.NewGuid(), "EXPIRY", "Expiry Test Store", "Tampa", "FL", "US", CreatedAt);
+        return await SeedOrdersAsync(db, ct, CreatedAt, deadlines);
+    }
+
+    private static async Task<OrderExpiryCandidate[]> SeedOrdersAsync(RetailFlowDbContext db, CancellationToken ct,
+        DateTime created, DateTime[] deadlines)
+    {
+        var store = new Store(Guid.NewGuid(), "EXPIRY", "Expiry Test Store", "Tampa", "FL", "US", created);
         var actor = new UserAccount
         {
             Id = Guid.NewGuid(),
             IdentityIssuer = "https://identity.invalid",
             IdentitySubject = "expiry-test",
-            CreatedAt = CreatedAt
+            CreatedAt = created
         };
-        var first = new InventoryBalance(store.Id, FirstProduct, CreatedAt, 10, 2 * deadlines.Length);
-        var second = new InventoryBalance(store.Id, SecondProduct, CreatedAt, 10, 3 * deadlines.Length);
+        var stock = Math.Max(10, 3 * deadlines.Length);
+        var first = new InventoryBalance(store.Id, FirstProduct, created, stock, 2 * deadlines.Length);
+        var second = new InventoryBalance(store.Id, SecondProduct, created, stock, 3 * deadlines.Length);
         db.AddRange(store, actor, first, second,
-            new Product(FirstProduct, "FIRST", "First", null, 2m, CreatedAt),
-            new Product(SecondProduct, "SECOND", "Second", null, 3m, CreatedAt));
+            new Product(FirstProduct, "FIRST", "First", null, 2m, created),
+            new Product(SecondProduct, "SECOND", "Second", null, 3m, created));
         await db.SaveChangesAsync(ct);
 
         var orders = deadlines.Select((deadline, index) => new Order(new Guid(index + 1, 0, 0, new byte[8]), store.Id, actor.Id,
-            CreatedAt, deadline, [new OrderItem(FirstProduct, 2, 2m), new OrderItem(SecondProduct, 3, 3m)])).ToArray();
+            created, deadline, [new OrderItem(FirstProduct, 2, 2m), new OrderItem(SecondProduct, 3, 3m)])).ToArray();
         foreach (var order in orders)
         {
             db.AddRange(order, new StockReservation(order, first), new StockReservation(order, second));

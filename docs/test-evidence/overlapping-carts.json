@@ -1,0 +1,279 @@
+{
+  "test": "OverlappingCartsAreAtomicAcrossStores",
+  "databaseImage": "postgres:19.0-bookworm",
+  "transport": "ASP.NET Core TestServer",
+  "runs": [
+    {
+      "file": "orders-mixed-1701-748298cbd3894e04b80531a089fe1e63.json",
+      "schemaVersion": 1,
+      "seed": 1701,
+      "generatedAtUtc": "2026-12-22T05:14:45.6912948+00:00",
+      "poolSize": 24,
+      "simultaneousWriters": 8,
+      "passed": true,
+      "failedPhase": null,
+      "failureType": null,
+      "submitted": 96,
+      "completed": 96,
+      "created": 17,
+      "insufficientStock": 79,
+      "rejectedAfterEarlierUpdates": 52,
+      "unexpected": 0,
+      "deadlocks": 0,
+      "retries": 0,
+      "databaseTimeouts": 0,
+      "clientTimeouts": 0,
+      "signals": [],
+      "counts": {
+        "orders": 17,
+        "items": 45,
+        "reservations": 45,
+        "movements": 45,
+        "orderEvents": 17,
+        "outboxEvents": 17,
+        "idempotencyKeys": 17,
+        "invalidBalances": 0
+      },
+      "reconciled": true,
+      "stores": [
+        {
+          "store": "eeeb9efd-0bfc-85ef-2d6a-a5603ae13e15",
+          "accepted": 4,
+          "rejected": 28
+        },
+        {
+          "store": "172c7044-e9db-cb15-e5a0-cab6d3c8666e",
+          "accepted": 6,
+          "rejected": 26
+        },
+        {
+          "store": "abe1507d-4e52-db93-c67e-afe5e30fff03",
+          "accepted": 7,
+          "rejected": 25
+        }
+      ],
+      "final": [
+        {
+          "storeId": "172c7044-e9db-cb15-e5a0-cab6d3c8666e",
+          "productId": "00000000-0000-0000-0000-000000000001",
+          "onHand": 80,
+          "reserved": 3,
+          "available": 77
+        },
+        {
+          "storeId": "172c7044-e9db-cb15-e5a0-cab6d3c8666e",
+          "productId": "00000000-0000-0000-0000-000000000002",
+          "onHand": 13,
+          "reserved": 12,
+          "available": 1
+        },
+        {
+          "storeId": "172c7044-e9db-cb15-e5a0-cab6d3c8666e",
+          "productId": "00000000-0000-0000-0000-000000000003",
+          "onHand": 5,
+          "reserved": 5,
+          "available": 0
+        },
+        {
+          "storeId": "172c7044-e9db-cb15-e5a0-cab6d3c8666e",
+          "productId": "00000000-0000-0000-0000-000000000004",
+          "onHand": 9,
+          "reserved": 6,
+          "available": 3
+        },
+        {
+          "storeId": "abe1507d-4e52-db93-c67e-afe5e30fff03",
+          "productId": "00000000-0000-0000-0000-000000000001",
+          "onHand": 80,
+          "reserved": 5,
+          "available": 75
+        },
+        {
+          "storeId": "abe1507d-4e52-db93-c67e-afe5e30fff03",
+          "productId": "00000000-0000-0000-0000-000000000002",
+          "onHand": 6,
+          "reserved": 6,
+          "available": 0
+        },
+        {
+          "storeId": "abe1507d-4e52-db93-c67e-afe5e30fff03",
+          "productId": "00000000-0000-0000-0000-000000000003",
+          "onHand": 9,
+          "reserved": 5,
+          "available": 4
+        },
+        {
+          "storeId": "abe1507d-4e52-db93-c67e-afe5e30fff03",
+          "productId": "00000000-0000-0000-0000-000000000004",
+          "onHand": 15,
+          "reserved": 14,
+          "available": 1
+        },
+        {
+          "storeId": "eeeb9efd-0bfc-85ef-2d6a-a5603ae13e15",
+          "productId": "00000000-0000-0000-0000-000000000001",
+          "onHand": 80,
+          "reserved": 0,
+          "available": 80
+        },
+        {
+          "storeId": "eeeb9efd-0bfc-85ef-2d6a-a5603ae13e15",
+          "productId": "00000000-0000-0000-0000-000000000002",
+          "onHand": 8,
+          "reserved": 8,
+          "available": 0
+        },
+        {
+          "storeId": "eeeb9efd-0bfc-85ef-2d6a-a5603ae13e15",
+          "productId": "00000000-0000-0000-0000-000000000003",
+          "onHand": 14,
+          "reserved": 1,
+          "available": 13
+        },
+        {
+          "storeId": "eeeb9efd-0bfc-85ef-2d6a-a5603ae13e15",
+          "productId": "00000000-0000-0000-0000-000000000004",
+          "onHand": 6,
+          "reserved": 6,
+          "available": 0
+        }
+      ]
+    },
+    {
+      "file": "orders-mixed-4103-deaa9bc922d8405094c60f7a45959022.json",
+      "schemaVersion": 1,
+      "seed": 4103,
+      "generatedAtUtc": "2026-12-22T05:14:46.5148895+00:00",
+      "poolSize": 24,
+      "simultaneousWriters": 8,
+      "passed": true,
+      "failedPhase": null,
+      "failureType": null,
+      "submitted": 96,
+      "completed": 96,
+      "created": 19,
+      "insufficientStock": 77,
+      "rejectedAfterEarlierUpdates": 49,
+      "unexpected": 0,
+      "deadlocks": 0,
+      "retries": 0,
+      "databaseTimeouts": 0,
+      "clientTimeouts": 0,
+      "signals": [],
+      "counts": {
+        "orders": 19,
+        "items": 51,
+        "reservations": 51,
+        "movements": 51,
+        "orderEvents": 19,
+        "outboxEvents": 19,
+        "idempotencyKeys": 19,
+        "invalidBalances": 0
+      },
+      "reconciled": true,
+      "stores": [
+        {
+          "store": "eeeb9efd-0bfc-85ef-2d6a-a5603ae13e15",
+          "accepted": 5,
+          "rejected": 27
+        },
+        {
+          "store": "172c7044-e9db-cb15-e5a0-cab6d3c8666e",
+          "accepted": 7,
+          "rejected": 25
+        },
+        {
+          "store": "abe1507d-4e52-db93-c67e-afe5e30fff03",
+          "accepted": 7,
+          "rejected": 25
+        }
+      ],
+      "final": [
+        {
+          "storeId": "172c7044-e9db-cb15-e5a0-cab6d3c8666e",
+          "productId": "00000000-0000-0000-0000-000000000001",
+          "onHand": 80,
+          "reserved": 3,
+          "available": 77
+        },
+        {
+          "storeId": "172c7044-e9db-cb15-e5a0-cab6d3c8666e",
+          "productId": "00000000-0000-0000-0000-000000000002",
+          "onHand": 13,
+          "reserved": 12,
+          "available": 1
+        },
+        {
+          "storeId": "172c7044-e9db-cb15-e5a0-cab6d3c8666e",
+          "productId": "00000000-0000-0000-0000-000000000003",
+          "onHand": 5,
+          "reserved": 5,
+          "available": 0
+        },
+        {
+          "storeId": "172c7044-e9db-cb15-e5a0-cab6d3c8666e",
+          "productId": "00000000-0000-0000-0000-000000000004",
+          "onHand": 9,
+          "reserved": 8,
+          "available": 1
+        },
+        {
+          "storeId": "abe1507d-4e52-db93-c67e-afe5e30fff03",
+          "productId": "00000000-0000-0000-0000-000000000001",
+          "onHand": 80,
+          "reserved": 5,
+          "available": 75
+        },
+        {
+          "storeId": "abe1507d-4e52-db93-c67e-afe5e30fff03",
+          "productId": "00000000-0000-0000-0000-000000000002",
+          "onHand": 6,
+          "reserved": 6,
+          "available": 0
+        },
+        {
+          "storeId": "abe1507d-4e52-db93-c67e-afe5e30fff03",
+          "productId": "00000000-0000-0000-0000-000000000003",
+          "onHand": 9,
+          "reserved": 6,
+          "available": 3
+        },
+        {
+          "storeId": "abe1507d-4e52-db93-c67e-afe5e30fff03",
+          "productId": "00000000-0000-0000-0000-000000000004",
+          "onHand": 15,
+          "reserved": 10,
+          "available": 5
+        },
+        {
+          "storeId": "eeeb9efd-0bfc-85ef-2d6a-a5603ae13e15",
+          "productId": "00000000-0000-0000-0000-000000000001",
+          "onHand": 80,
+          "reserved": 3,
+          "available": 77
+        },
+        {
+          "storeId": "eeeb9efd-0bfc-85ef-2d6a-a5603ae13e15",
+          "productId": "00000000-0000-0000-0000-000000000002",
+          "onHand": 8,
+          "reserved": 8,
+          "available": 0
+        },
+        {
+          "storeId": "eeeb9efd-0bfc-85ef-2d6a-a5603ae13e15",
+          "productId": "00000000-0000-0000-0000-000000000003",
+          "onHand": 14,
+          "reserved": 4,
+          "available": 10
+        },
+        {
+          "storeId": "eeeb9efd-0bfc-85ef-2d6a-a5603ae13e15",
+          "productId": "00000000-0000-0000-0000-000000000004",
+          "onHand": 6,
+          "reserved": 6,
+          "available": 0
+        }
+      ]
+    }
+  ]
+}

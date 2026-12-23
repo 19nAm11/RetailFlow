@@ -1,17 +1,16 @@
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using RetailFlow.Application.Orders;
 using RetailFlow.Domain.Catalog;
 using RetailFlow.Domain.Inventory;
-using RetailFlow.Domain.Orders;
 using RetailFlow.Domain.Stores;
 using RetailFlow.Infrastructure.Configuration;
 using RetailFlow.Infrastructure.Persistence;
 using RetailFlow.Infrastructure.Persistence.Entities;
 using Xunit;
 using Xunit.Abstractions;
+using static RetailFlow.IntegrationTests.ReservationLedger;
 
 namespace RetailFlow.IntegrationTests;
 
@@ -21,7 +20,6 @@ public sealed class OrderReservationContentionTests(PostgreSqlTestDatabase datab
 {
     private const int OrderCount = 240;
     private const int ConcurrentOrders = 32;
-    private const int ReorderThreshold = 2;
     private const int ExistingQuantity = 4;
     private static readonly Guid ProductA = new("00000000-0000-0000-0000-000000000001");
     private static readonly Guid ProductB = new("00000000-0000-0000-0000-000000000002");
@@ -87,7 +85,9 @@ public sealed class OrderReservationContentionTests(PostgreSqlTestDatabase datab
         }
 
         Assert.All(failures, failure => Assert.Equal(bottleneck.ProductId, failure.UnavailableProduct));
-        var balances = await AssertCommittedEffectsAsync(db, storeId, actorId, stock, [existing, .. winners], ct);
+        var committed = winners.Prepend(existing).Select(row => new Winner(storeId, row.OrderId!.Value,
+            row.Request.Key, row.Request.CorrelationId, row.Request.Lines)).ToArray();
+        var balances = await AssertCommittedEffectsAsync(db, actorId, new Dictionary<Guid, Stock[]> { [storeId] = stock }, committed, ct);
         Assert.Equal(0, balances.Single(balance => balance.ProductId == bottleneck.ProductId).Available);
         var totals = stock.Select(sku =>
         {
@@ -166,70 +166,6 @@ public sealed class OrderReservationContentionTests(PostgreSqlTestDatabase datab
         }
     }
 
-    private static async Task<InventoryBalance[]> AssertCommittedEffectsAsync(RetailFlowDbContext db, Guid storeId, Guid actorId,
-        Stock[] stock, Attempt[] committed, CancellationToken ct)
-    {
-        var orders = (await db.Orders.AsNoTracking().ToListAsync(ct)).ToDictionary(row => row.Id);
-        var bindings = (await db.IdempotencyRecords.AsNoTracking().ToListAsync(ct)).ToDictionary(row => row.IdempotencyKey);
-        var events = (await db.OutboxEvents.AsNoTracking().ToListAsync(ct)).ToDictionary(row => row.OrderId!.Value);
-        var reservations = (await db.StockReservations.AsNoTracking().ToListAsync(ct)).ToDictionary(row => (row.OrderId, row.ProductId));
-        var movements = (await db.InventoryMovements.AsNoTracking().ToListAsync(ct)).ToDictionary(row => (row.OrderId!.Value, row.ProductId));
-        var expectedLines = committed.Sum(attempt => attempt.Request.Lines.Length);
-        Assert.Equal(committed.Length, orders.Count);
-        Assert.Equal(committed.Length, bindings.Count);
-        Assert.Equal(committed.Length, events.Count);
-        Assert.Equal(expectedLines, reservations.Count);
-        Assert.Equal(expectedLines, movements.Count);
-
-        foreach (var attempt in committed)
-        {
-            var order = orders[attempt.OrderId!.Value];
-            Assert.Equal((OrderStatus.Reserved, storeId, actorId), (order.Status, order.StoreId, order.CreatedByUserId));
-            Assert.Equal(attempt.Request.Lines.OrderBy(line => line.ProductId),
-                order.Items.OrderBy(item => item.ProductId).Select(item => (item.ProductId, item.Quantity)));
-            var binding = bindings[attempt.Request.Key];
-            Assert.Equal((order.Id, "completed", 201, storeId, actorId),
-                (binding.OrderId, binding.Status, binding.ResponseStatus, binding.StoreId, binding.ActorUserId));
-            var message = events[order.Id];
-            Assert.Equal((OrderReserved.EventType, order.Id, storeId), (message.EventType, message.AggregateId, message.StoreId));
-            Assert.Equal(new OrderReserved(order.Id, storeId, actorId, attempt.Request.CorrelationId, order.ExpiresAtUtc),
-                JsonSerializer.Deserialize<OrderReserved>(message.Payload, JsonSerializerOptions.Web));
-
-            foreach (var (productId, quantity) in attempt.Request.Lines)
-            {
-                var reservation = reservations[(order.Id, productId)];
-                Assert.Equal((storeId, quantity, StockReservationState.Active), (reservation.StoreId, reservation.Quantity, reservation.State));
-                var movement = movements[(order.Id, productId)];
-                Assert.Equal((InventoryMovementKind.Reserve, message.EventId, attempt.Request.CorrelationId, storeId, actorId, quantity),
-                    (movement.Kind, movement.EventId, movement.CorrelationId, movement.StoreId, movement.ActorUserId, movement.ReservedDelta));
-            }
-        }
-
-        var balances = await db.Inventory.AsNoTracking().ToArrayAsync(ct);
-        Assert.Equal(stock.Length, balances.Length);
-        foreach (var sku in stock)
-        {
-            var balance = Assert.Single(balances, row => row.ProductId == sku.ProductId && row.StoreId == storeId);
-            var expectedReserved = committed.SelectMany(attempt => attempt.Request.Lines)
-                .Where(line => line.ProductId == sku.ProductId).Sum(line => line.Quantity);
-            Assert.Equal((sku.OnHand, expectedReserved, sku.OnHand - expectedReserved), (balance.OnHand, balance.Reserved, balance.Available));
-            Assert.InRange(balance.Reserved, 0, balance.OnHand);
-            Assert.Equal(ReorderThreshold, balance.ReorderThreshold);
-
-            var reserved = 0;
-            foreach (var movement in movements.Values.Where(row => row.ProductId == sku.ProductId).OrderBy(row => row.ReservedBefore))
-            {
-                Assert.Equal((sku.OnHand, sku.OnHand, reserved), (movement.OnHandBefore, movement.OnHandAfter, movement.ReservedBefore));
-                Assert.InRange(movement.ReservedAfter, reserved + 1, sku.OnHand);
-                reserved = movement.ReservedAfter;
-            }
-
-            Assert.Equal(balance.Reserved, reserved);
-        }
-
-        return balances;
-    }
-
     private static async Task<(Guid StoreId, Guid ActorId)> SeedAsync(RetailFlowDbContext db, Stock[] stock, CancellationToken ct)
     {
         await db.Database.MigrateAsync(ct);
@@ -253,7 +189,6 @@ public sealed class OrderReservationContentionTests(PostgreSqlTestDatabase datab
         return (store.Id, actor.Id);
     }
 
-    private sealed record Stock(Guid ProductId, string Sku, int OnHand);
     private sealed record OrderRequest(string Key, Guid CorrelationId, (Guid ProductId, int Quantity)[] Lines);
     private sealed record Attempt(OrderRequest Request, Guid? OrderId = null, Guid? UnavailableProduct = null);
 }

@@ -239,10 +239,10 @@ public sealed partial class AccessPolicyTests
     };
 
     private static async Task<T> WaitForBrokerOutagePhaseAsync<T>(string phase, Func<CancellationToken, Task<T>> read,
-        Predicate<T> completed, CancellationToken cancellationToken)
+        Predicate<T> completed, CancellationToken cancellationToken, TimeSpan? limit = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        timeout.CancelAfter(limit ?? TimeSpan.FromSeconds(25));
         try
         {
             while (true)

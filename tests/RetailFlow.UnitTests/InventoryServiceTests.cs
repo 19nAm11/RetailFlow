@@ -2,6 +2,7 @@ using RetailFlow.Application.Catalog;
 using RetailFlow.Application.Inventory;
 using RetailFlow.Domain.Inventory;
 using Xunit;
+using static RetailFlow.Tests.Shared.RetailFixture;
 
 namespace RetailFlow.UnitTests;
 
@@ -18,9 +19,9 @@ public sealed class InventoryServiceTests
     public async Task ReceiptAndCorrectionsPreserveReservedUnitsAndRecordBeforeAndAfter(
         bool receipt, int delta, int expectedOnHand, int expectedAvailable)
     {
-        var balance = new InventoryBalance(Guid.NewGuid(), Guid.NewGuid(), Start, onHand: 10, reserved: 3);
+        var balance = BuildBalance(onHand: 10, reserved: 3, updatedAt: Start);
         var service = new InventoryService(new InMemoryBalance(balance));
-        var command = new StockAdjustment(balance.StoreId, balance.ProductId, Guid.NewGuid(), Guid.NewGuid(), delta,
+        var command = new StockAdjustment(balance.StoreId, balance.ProductId, CreatorId, CorrelationId, delta,
             receipt ? "  Counted stock  " : "CYCLE_COUNT");
 
         var result = receipt ? await service.ReceiveStockAsync(command, CancellationToken.None)
@@ -49,9 +50,9 @@ public sealed class InventoryServiceTests
     public async Task InvalidQuantitiesLeaveBalanceAndMovementUnchanged(bool receipt, int onHand, int reserved, int delta,
         StockAdjustmentStatus expected)
     {
-        var balance = new InventoryBalance(Guid.NewGuid(), Guid.NewGuid(), Start, onHand, reserved);
+        var balance = BuildBalance(onHand, reserved, updatedAt: Start);
         var service = new InventoryService(new InMemoryBalance(balance));
-        var command = new StockAdjustment(balance.StoreId, balance.ProductId, Guid.NewGuid(), Guid.NewGuid(), delta, "CYCLE_COUNT");
+        var command = new StockAdjustment(balance.StoreId, balance.ProductId, CreatorId, CorrelationId, delta, "CYCLE_COUNT");
 
         var result = receipt ? await service.ReceiveStockAsync(command, CancellationToken.None)
             : await service.AdjustStockAsync(command, CancellationToken.None);
@@ -67,19 +68,62 @@ public sealed class InventoryServiceTests
     [InlineData("Bad\0reason")]
     public async Task ReceiptsRequireAnAuditReason(string? reason)
     {
-        var balance = new InventoryBalance(Guid.NewGuid(), Guid.NewGuid(), Start);
+        var balance = BuildBalance(onHand: 0, updatedAt: Start);
         var service = new InventoryService(new InMemoryBalance(balance));
 
         var result = await service.ReceiveStockAsync(
-            new StockAdjustment(balance.StoreId, balance.ProductId, Guid.NewGuid(), Guid.NewGuid(), 1, reason), CancellationToken.None);
+            new StockAdjustment(balance.StoreId, balance.ProductId, CreatorId, CorrelationId, 1, reason), CancellationToken.None);
 
         Assert.Equal(StockAdjustmentStatus.InvalidReason, result.Status);
         Assert.Null(result.Movement);
         Assert.Equal(0, balance.OnHand);
     }
 
+    [Fact]
+    public async Task MissingScopeOrAuditIdentityCannotReachTheAdjustmentTransaction()
+    {
+        var balance = BuildBalance(10, 3, updatedAt: Start);
+        var persistence = new InMemoryBalance(balance);
+        var service = new InventoryService(persistence);
+        var valid = new StockAdjustment(balance.StoreId, balance.ProductId, CreatorId, CorrelationId, -1, "STOCK_COUNT");
+        foreach (var command in new[]
+        {
+            valid with { StoreId = Guid.Empty }, valid with { ProductId = Guid.Empty },
+            valid with { ActorUserId = Guid.Empty }, valid with { CorrelationId = Guid.Empty }
+        })
+        {
+            var result = await service.AdjustStockAsync(command, CancellationToken.None);
+            Assert.Equal(StockAdjustmentStatus.InvalidIdentifiers, result.Status);
+            Assert.Null(result.Movement);
+        }
+        Assert.Equal(0, persistence.Attempts);
+        Assert.Equal((10, 3, Start), (balance.OnHand, balance.Reserved, balance.UpdatedAtUtc));
+    }
+
+    [Fact]
+    public async Task ManualCorrectionRequiresAnAuditCodeEvenWhenTheSameTextIsValidForReceipts()
+    {
+        var balance = BuildBalance(10, 3, updatedAt: Start);
+        var persistence = new InMemoryBalance(balance);
+        var service = new InventoryService(persistence);
+        var command = new StockAdjustment(balance.StoreId, balance.ProductId, CreatorId, CorrelationId, 1, "Counted stock");
+        foreach (var invalid in new[] { null, command.Reason, "1COUNT", "COUNT-LOSS", new string('A', 65) })
+        {
+            var rejected = await service.AdjustStockAsync(command with { Reason = invalid }, CancellationToken.None);
+            Assert.Equal(StockAdjustmentStatus.InvalidReason, rejected.Status);
+            Assert.Null(rejected.Movement);
+        }
+        Assert.Equal(0, persistence.Attempts);
+        var receipt = await service.ReceiveStockAsync(command, CancellationToken.None);
+        Assert.Equal(StockAdjustmentStatus.Applied, receipt.Status);
+        Assert.Equal("Counted stock", receipt.Movement!.Reason);
+        Assert.Equal((11, 3), (balance.OnHand, balance.Reserved));
+    }
+
     private sealed class InMemoryBalance(InventoryBalance balance) : IInventoryPersistence
     {
+        public int Attempts { get; private set; }
+
         public Task<InventoryDetails?> GetStockAsync(Guid storeId, Guid productId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
@@ -96,7 +140,10 @@ public sealed class InventoryServiceTests
             MovementHistoryPosition? after, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<StockAdjustmentResult> AdjustAsync(Guid storeId, Guid productId,
-            Func<InventoryBalance, DateTime, StockAdjustmentResult> apply, CancellationToken cancellationToken) =>
-            Task.FromResult(apply(balance, MovementTime));
+            Func<InventoryBalance, DateTime, StockAdjustmentResult> apply, CancellationToken cancellationToken)
+        {
+            Attempts++;
+            return Task.FromResult(apply(balance, MovementTime));
+        }
     }
 }

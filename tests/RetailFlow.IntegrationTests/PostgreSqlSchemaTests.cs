@@ -74,6 +74,31 @@ public sealed class PostgreSqlSchemaTests(PostgreSqlTestDatabase database)
             Assert.NotEmpty(await outer.Database.GetAppliedMigrationsAsync(cancellationToken));
         });
 
+    [Fact]
+    public Task MigratedScenarioDropsItsPooledDatabaseEvenWhenTheTestThrows() =>
+        database.RunAsync(async (options, ct) =>
+        {
+            await using var observer = new RetailFlowDbContext(options);
+            var failedDatabase = string.Empty;
+            var expected = new InvalidOperationException("Deliberate scenario failure");
+
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                database.RunMigratedAsync(async (db, token) =>
+                {
+                    failedDatabase = db.Database.GetDbConnection().Database;
+                    Assert.True(db.Database.IsNpgsql());
+                    Assert.NotEmpty(await db.Database.GetAppliedMigrationsAsync(token));
+                    Assert.Empty(await db.Database.GetPendingMigrationsAsync(token));
+                    Assert.Empty(await db.Inventory.AsNoTracking().ToListAsync(token));
+                    throw expected;
+                }, maxPoolSize: 2));
+
+            Assert.Same(expected, failure);
+            Assert.False(await observer.Database.SqlQuery<bool>($"""
+                SELECT EXISTS (SELECT FROM pg_catalog.pg_database WHERE datname = {failedDatabase}) AS "Value"
+                """).SingleAsync(ct));
+        });
+
     private static Task<List<string>> ReadSchemaTablesAsync(RetailFlowDbContext db, CancellationToken cancellationToken) =>
         db.Database.SqlQueryRaw<string>("""
             SELECT table_name::text AS "Value"

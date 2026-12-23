@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using RetailFlow.Application.Catalog;
+using RetailFlow.Domain.Inventory;
 using RetailFlow.Infrastructure.Configuration;
 using StackExchange.Redis;
 using Xunit;
@@ -130,6 +131,85 @@ public sealed partial class AccessPolicyTests
             Assert.Equal(HttpStatusCode.OK, after.StatusCode);
             Assert.Equal("Updated during Redis outage", (await after.Content.ReadFromJsonAsync<StoreProductSummary>(ct))!.Name);
         }, configureServices: services => EnableCatalogCache(services, endpoint, Guid.NewGuid().ToString("N")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CheckoutUsesCommittedPricesActivationAndStockDespiteStaleCatalog(bool stopRedis)
+    {
+        await using var redis = await StartCatalogRedisAsync();
+        var endpoint = RedisEndpoint(redis);
+        using var inspector = await ConnectionMultiplexer.ConnectAsync(endpoint);
+        var cache = inspector.GetDatabase();
+        var cacheNamespace = Guid.NewGuid().ToString("N");
+        var race = new CatalogReadRace();
+        await RunAsync(async (db, api, ct) =>
+        {
+            var (store, subject) = await SeedOrderCreationAsync(db, ct, onHand: 3);
+            var other = MakeStore("OTHER");
+            db.AddRange(other, new InventoryBalance(other.Id, OrderLastProduct, CreatedAt, onHand: 12));
+            await db.SaveChangesAsync(ct);
+            var token = api.Token(subject);
+            var path = StoreProductPath(store, OrderLastProduct);
+            var key = $"retailflow:{cacheNamespace}:catalog:v1:{{product:{OrderLastProduct:D}}}:summary";
+            // Warm the client before forcing a stale fill from a competing database writer.
+            await WaitForBrokerOutagePhaseAsync("catalog ready", async cancel =>
+            {
+                using var warm = await api.SendAsync(HttpMethod.Get, path, token, cancel);
+                Assert.Equal(HttpStatusCode.OK, warm.StatusCode);
+                return await cache.KeyExistsAsync(key);
+            }, ready => ready, ct);
+            await cache.KeyDeleteAsync(key);
+            race.Arm();
+            var reading = api.SendAsync(HttpMethod.Get, path, token, ct);
+            try
+            {
+                await race.ReadStarted.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE retailflow.products SET name = 'New name', unit_price = 8.50 WHERE id = {OrderLastProduct}
+                    """, ct);
+            }
+            finally
+            {
+                race.Release();
+            }
+            using var old = await reading;
+            Assert.Equal("Last", (await old.Content.ReadFromJsonAsync<StoreProductSummary>(ct))!.Name);
+            using var stale = await api.SendAsync(HttpMethod.Get, path, token, ct);
+            Assert.Equal("Last", (await stale.Content.ReadFromJsonAsync<StoreProductSummary>(ct))!.Name);
+            if (stopRedis)
+            {
+                await redis.StopAsync(ct);
+            }
+
+            using var created = await SubmitOrderAsync(api, store, token, ct, "consume-all", lastQuantity: 3);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            var order = await db.Orders.AsNoTracking().SingleAsync(ct);
+            Assert.Equal(8.50m, order.Items.Single(item => item.ProductId == OrderLastProduct).UnitPrice);
+            Assert.Equal(30m, order.TotalAmount);
+            var stock = await db.Inventory.AsNoTracking().Where(row => row.ProductId == OrderLastProduct).ToListAsync(ct);
+            Assert.Equal(0, stock.Single(row => row.StoreId == store).Available);
+            Assert.Equal(12, stock.Single(row => row.StoreId == other.Id).Available);
+
+            // First SKU has one unit left. The unavailable second line must roll the entire attempt back.
+            var committed = await CaptureOrderWriteStateAsync(db, ct);
+            var cart = new
+            {
+                storeId = store,
+                items = new[] {
+                new { productId = OrderFirstProduct, quantity = 1 }, new { productId = OrderLastProduct, quantity = 1 }
+            }
+            };
+            using var shortage = await api.SendAsync(HttpMethod.Post, "/api/v1/orders", token, ct, cart, idempotencyKey: "short");
+            await AssertOrderProblemAsync(shortage, HttpStatusCode.Conflict, "insufficient-stock", ct);
+            Assert.Equal(committed, await CaptureOrderWriteStateAsync(db, ct));
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE retailflow.products SET is_active = false WHERE id = {OrderLastProduct}", ct);
+            using var inactive = await api.SendAsync(HttpMethod.Post, "/api/v1/orders", token, ct, cart, idempotencyKey: "inactive");
+            await AssertOrderProblemAsync(inactive, HttpStatusCode.BadRequest, "validation-failed", ct);
+            Assert.Equal(committed, await CaptureOrderWriteStateAsync(db, ct));
+        }, interceptor: race, configureServices: services => EnableCatalogCache(services, endpoint, cacheNamespace));
     }
 
     private static async Task<IContainer> StartCatalogRedisAsync()

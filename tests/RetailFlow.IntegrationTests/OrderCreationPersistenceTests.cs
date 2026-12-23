@@ -197,6 +197,38 @@ public sealed class OrderCreationPersistenceTests(PostgreSqlTestDatabase databas
             }
         });
 
+    [Fact]
+    public Task ChangingReservationLifetimeAffectsOnlyNewOrdersAndNeverExtendsAReplay() =>
+        database.RunAsync(async (options, ct) =>
+        {
+            await using var db = new RetailFlowDbContext(options);
+            var (actorId, storeId) = await SeedAsync(db, ct);
+            var defaults = new PostgresOrderCreation(new IdempotencyExecutor(options), Options.Create(new OperationalOptions()));
+            var first = await defaults.CreateAsync(actorId, storeId, Key, Cart, Guid.NewGuid(), ct);
+            Assert.Equal(IdempotencyOutcome.Executed, first.Outcome);
+            var original = await db.Orders.AsNoTracking().SingleAsync(ct);
+            Assert.Equal(original.CreatedAtUtc.AddMinutes(15), original.ExpiresAtUtc);
+
+            var changed = CreateService(options);
+            var replay = await changed.CreateAsync(actorId, storeId, Key, Cart.Reverse(), Guid.NewGuid(), ct);
+            var second = await changed.CreateAsync(actorId, storeId, "next-cart", Cart, Guid.NewGuid(), ct);
+
+            Assert.Equal(IdempotencyOutcome.Replayed, replay.Outcome);
+            Assert.Equal(first.Response, replay.Response);
+            Assert.Equal(IdempotencyOutcome.Executed, second.Outcome);
+            var stored = await db.Orders.AsNoTracking().ToListAsync(ct);
+            Assert.Equal(2, stored.Count);
+            Assert.Equal(original.ExpiresAtUtc, Assert.Single(stored, o => o.Id == original.Id).ExpiresAtUtc);
+            var next = Assert.Single(stored, o => o.Id != original.Id);
+            Assert.Equal(next.CreatedAtUtc.AddMinutes(LifetimeMinutes), next.ExpiresAtUtc);
+            var reservations = await db.StockReservations.AsNoTracking().ToListAsync(ct);
+            Assert.Equal(Cart.Length, reservations.Count(r => r.OrderId == original.Id));
+            Assert.Equal(Cart.Length, reservations.Count(r => r.OrderId == next.Id));
+            Assert.All(reservations, r => Assert.Equal(
+                r.OrderId == original.Id ? original.ExpiresAtUtc : next.ExpiresAtUtc, r.ExpiresAtUtc));
+            Assert.Equal(2, await db.OutboxEvents.CountAsync(ct));
+        });
+
     private static PostgresOrderCreation CreateService(DbContextOptions<RetailFlowDbContext> options) =>
         new(new IdempotencyExecutor(options), Options.Create(new OperationalOptions { ReservationLifetimeMinutes = LifetimeMinutes }));
 

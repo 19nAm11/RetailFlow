@@ -1,11 +1,28 @@
 using RetailFlow.Domain.Catalog;
 using Xunit;
+using static RetailFlow.Tests.Shared.RetailFixture;
 
 namespace RetailFlow.UnitTests;
 
 public sealed class ProductTests
 {
-    private static readonly DateTime CreatedAt = new(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+    [Fact]
+    public void PartialUpdateValidatesTheWholeChangeAndDistinguishesOmittedDescriptionFromClearingIt()
+    {
+        var product = new Product(ProductId(1), "BOTTLE", "Bottle", "Reusable", 19.99m, CreatedAt);
+        var next = CreatedAt.AddMinutes(1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => product.Update("New", null, true, 2.005m, false, next));
+        Assert.Equal(("Bottle", "Reusable", 19.99m, true, CreatedAt),
+            (product.Name, product.Description, product.UnitPrice, product.IsActive, product.UpdatedAtUtc));
+
+        Assert.True(product.Update(null, null, false, 12.50m, false, next));
+        Assert.Equal(("Reusable", 12.50m, false), (product.Description, product.UnitPrice, product.IsActive));
+        Assert.False(product.Update(" Bottle ", null, false, null, null, next.AddMinutes(1)));
+        Assert.Equal(next, product.UpdatedAtUtc);
+        Assert.True(product.Update(null, null, true, null, null, next.AddMinutes(2)));
+        Assert.Null(product.Description);
+        Assert.Equal((12.50m, false), (product.UnitPrice, product.IsActive));
+    }
 
     public static TheoryData<decimal> InvalidPrices => new() { -0.01m, 0.001m, 12.345m, Product.MaxUnitPrice + 0.01m };
 
@@ -25,7 +42,7 @@ public sealed class ProductTests
     [Fact]
     public void NewProductNormalizesItsDetailsAndUsesFixedUsd()
     {
-        var id = Guid.NewGuid();
+        var id = ProductId(1);
         var product = new Product(id, "  rf-001  ", " Water Bottle ", " Stainless steel ", 0m, CreatedAt);
 
         Assert.Equal(id, product.Id);
@@ -57,11 +74,11 @@ public sealed class ProductTests
         Assert.Equal("sku", Assert.Throws<ArgumentException>(() =>
             CreateProduct(sku: new string('X', Product.MaxSkuLength + 1))).ParamName);
         Assert.Equal("name", Assert.Throws<ArgumentException>(() =>
-            new Product(Guid.NewGuid(), "RF-001", " ", null, 0m, CreatedAt)).ParamName);
+            new Product(ProductId(1), "RF-001", " ", null, 0m, CreatedAt)).ParamName);
         Assert.Equal("name", Assert.Throws<ArgumentException>(() =>
-            new Product(Guid.NewGuid(), "RF-001", new string('X', Product.MaxNameLength + 1), null, 0m, CreatedAt)).ParamName);
+            new Product(ProductId(1), "RF-001", new string('X', Product.MaxNameLength + 1), null, 0m, CreatedAt)).ParamName);
         Assert.Equal("description", Assert.Throws<ArgumentException>(() =>
-            new Product(Guid.NewGuid(), "RF-001", "Bottle", new string('X', Product.MaxDescriptionLength + 1), 0m, CreatedAt)).ParamName);
+            new Product(ProductId(1), "RF-001", "Bottle", new string('X', Product.MaxDescriptionLength + 1), 0m, CreatedAt)).ParamName);
     }
 
     [Fact]
@@ -94,7 +111,7 @@ public sealed class ProductTests
         product.SetActive(false, CreatedAt.AddHours(1));
 
         Assert.Equal("createdAtUtc", Assert.Throws<ArgumentException>(() =>
-            new Product(Guid.NewGuid(), "RF-001", "Bottle", null, 0m, unspecified)).ParamName);
+            new Product(ProductId(1), "RF-001", "Bottle", null, 0m, unspecified)).ParamName);
         Assert.Equal("updatedAtUtc", Assert.Throws<ArgumentException>(() =>
             product.SetUnitPrice(0m, unspecified)).ParamName);
         Assert.Equal("updatedAtUtc", Assert.Throws<ArgumentException>(() =>
@@ -102,5 +119,5 @@ public sealed class ProductTests
     }
 
     private static Product CreateProduct(decimal unitPrice = 19.99m, string sku = "RF-001") =>
-        new(Guid.NewGuid(), sku, "Bottle", null, unitPrice, CreatedAt);
+        new(ProductId(1), sku, "Bottle", null, unitPrice, CreatedAt);
 }

@@ -44,6 +44,24 @@ public sealed class PostgreSqlTestDatabase : IAsyncLifetime
         }
     }
 
+    internal void RequireOwnedContainer()
+    {
+        if (_container is null || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("RETAILFLOW_TEST_RABBITMQ")))
+        {
+            throw new InvalidOperationException("Fault tests require disposable Testcontainers. Clear both external service overrides.");
+        }
+    }
+
+    public Task RunMigratedAsync(Func<RetailFlowDbContext, CancellationToken, Task> test,
+        int? maxPoolSize = null, TimeSpan? testTimeout = null) =>
+        RunAsync(async (options, ct) =>
+        {
+            await using var db = new RetailFlowDbContext(options);
+            await db.Database.MigrateAsync(ct);
+            await test(db, ct);
+        }, maxPoolSize, testTimeout);
+
+    // Migration and upgrade tests need to control the initial schema themselves.
     public async Task RunAsync(Func<DbContextOptions<RetailFlowDbContext>, CancellationToken, Task> test,
         int? maxPoolSize = null, TimeSpan? testTimeout = null)
     {

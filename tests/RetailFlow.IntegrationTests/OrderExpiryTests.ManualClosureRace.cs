@@ -25,10 +25,11 @@ public sealed partial class OrderExpiryTests
         var correlation = Guid.NewGuid();
         var decisionTime = Deadline.AddMicroseconds(-1);
         var clock = new DatabaseClock { UtcNow = decisionTime };
-        var gate = new CommitGate();
+        var interceptor = new OrderCommitGate();
+        var gate = interceptor.PauseNextCommit();
         var workerClaim = new WorkerClaimProbe();
         using var host = CreateExpiryHost(db, clock, workerClaim);
-        var timedOptions = new DbContextOptionsBuilder<RetailFlowDbContext>(options).AddInterceptors(clock, gate).Options;
+        var timedOptions = new DbContextOptionsBuilder<RetailFlowDbContext>(options).AddInterceptors(clock, interceptor).Options;
         await using var commandDb = new RetailFlowDbContext(timedOptions);
         var closure = new PostgresOrderClosure(commandDb, timedOptions);
         var attempt = CloseManuallyAsync(closure, manualStatus, actor, target, correlation, ct);
@@ -109,8 +110,10 @@ public sealed partial class OrderExpiryTests
         await AssertSingleTerminalEffectAsync(db, orders, OrderStatus.Expired, Deadline, null, null, ct);
     });
 
-    [Fact]
-    public Task ManualClosureAndExpiryRace_ConfirmationRechecksTheClockAfterAnInventoryLockWait() => database.RunAsync(async (options, ct) =>
+    [Theory]
+    [InlineData(OrderStatus.Confirmed)]
+    [InlineData(OrderStatus.Cancelled)]
+    public Task ManualClosureAndExpiryRace_RechecksTheClockAfterAnInventoryLockWait(OrderStatus manualStatus) => database.RunAsync(async (options, ct) =>
     {
         await using var db = new RetailFlowDbContext(options);
         var orders = await SeedAsync(db, ct, Deadline, Deadline.AddMinutes(1));
@@ -128,7 +131,7 @@ public sealed partial class OrderExpiryTests
         await using var blocker = await connection.BeginTransactionAsync(ct);
         await LockFirstBalanceAsync(connection, blocker, target.StoreId, ct);
 
-        var confirmation = closure.ConfirmAsync(actor, target.StoreId, target.OrderId, Guid.NewGuid(), ct);
+        var attempt = CloseManuallyAsync(closure, manualStatus, actor, target, Guid.NewGuid(), ct);
         try
         {
             try
@@ -137,15 +140,15 @@ public sealed partial class OrderExpiryTests
                 clock.UtcNow = Deadline;
                 await host.StartAsync(ct);
                 Assert.False(await workerClaim.ReturnedOrder.WaitAsync(TimeSpan.FromSeconds(10), ct));
-                Assert.False(confirmation.IsCompleted);
+                Assert.False(attempt.IsCompleted);
             }
             finally
             {
                 await blocker.RollbackAsync(ct);
-                await confirmation;
+                await attempt;
             }
 
-            Assert.Equal(OrderClosureOutcome.DeadlineReached, await confirmation);
+            Assert.Equal(OrderClosureOutcome.DeadlineReached, await attempt);
             await WaitForExpiryAsync(db, target.OrderId, ct);
         }
         finally
@@ -221,24 +224,6 @@ public sealed partial class OrderExpiryTests
         Assert.All(movements, row => Assert.Equal(
             (kind, target.OrderId, actor, workerName, message.EventId, eventCorrelation, closedAt),
             (row.Kind, row.OrderId, row.ActorUserId, row.WorkerName, row.EventId, row.CorrelationId, row.OccurredAtUtc)));
-    }
-
-    private sealed class CommitGate : DbTransactionInterceptor
-    {
-        private readonly TaskCompletionSource waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task Waiting => waiting.Task;
-
-        public void Open() => released.TrySetResult();
-
-        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
-            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
-        {
-            waiting.TrySetResult();
-            await released.Task.WaitAsync(cancellationToken);
-            return result;
-        }
     }
 
     private sealed class WorkerClaimProbe : DbCommandInterceptor

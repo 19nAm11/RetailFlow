@@ -65,6 +65,7 @@ public sealed partial class AccessPolicyTests
             var beforeLast = startingOnHand - 3 * confirmationWins;
             var afterFirst = beforeFirst - (confirmed ? 2 : 0);
             var afterLast = beforeLast - (confirmed ? 3 : 0);
+            await AssertStockInvariantsAsync(db, ct);
             var balances = await db.Inventory.AsNoTracking().OrderBy(row => row.ProductId).ToArrayAsync(ct);
             Assert.Equal(new[] { (afterFirst, 2, afterFirst - 2), (afterLast, 1, afterLast - 1) },
                 balances.Select(row => (row.OnHand, row.Reserved, row.Available)));
