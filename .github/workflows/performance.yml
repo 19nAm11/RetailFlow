@@ -1,0 +1,53 @@
+name: Isolated performance tests
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Run against a disposable loopback stack only
+        type: choice
+        required: true
+        default: mixed
+        options: [smoke, mixed, load, stress, soak, perf01]
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: k6 and PostgreSQL reconciliation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Verify and extract k6 v1.6.1
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --location --proto '=https' \
+            https://github.com/grafana/k6/releases/download/v1.6.1/k6-v1.6.1-linux-amd64.tar.gz -o k6.tar.gz
+          echo '68df4958a1b089dc6f70a234e07c7ec818922f83b261ca24f3abf79882b13343  k6.tar.gz' | sha256sum --check
+          tar -xzf k6.tar.gz k6-v1.6.1-linux-amd64/k6
+      - name: Run the selected local profile and verify stock
+        id: load
+        env:
+          PROFILE: ${{ inputs.profile || 'mixed' }}
+        shell: pwsh
+        run: ./scripts/k6.ps1 -Profile $env:PROFILE -K6 "$env:RUNNER_TEMP/k6-v1.6.1-linux-amd64/k6"
+      - name: Preserve measurements including failed thresholds
+        if: ${{ !cancelled() && (steps.load.outcome == 'success' || steps.load.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: isolated-k6-${{ github.run_attempt }}
+          path: |
+            TestResults/k6/*/*.json
+            TestResults/k6/*/*.ndjson.gz
+          if-no-files-found: error
+          retention-days: 14
