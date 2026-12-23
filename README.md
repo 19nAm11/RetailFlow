@@ -117,6 +117,8 @@ Open [Mailpit](http://127.0.0.1:8025/) using the ignored `secrets/local-auth/mai
 
 ## Verify a checkout
 
+Start with the [Checkpoint J acceptance report](docs/checkpoint-j-acceptance-report.md) for measured results and their limits. The [testing strategy](docs/testing-strategy.md) maps business rules to test cases. The [fault matrix](docs/fault-injection.md) separates automated recovery checks from operator drills.
+
 The .NET integration suite uses Docker for disposable infrastructure, including PostgreSQL. Run the following commands from the root after installing dependencies.
 
 ```powershell
@@ -125,20 +127,26 @@ dotnet build RetailFlow.slnx -c Release --no-restore
 pwsh -NoProfile -File scripts/test.ps1
 ```
 
-The script runs `dotnet test`, checks TRX outcomes and requires passing integration tests. The [GitHub workflow](.github/workflows/ci.yml) runs backend checks on pull requests. Run frontend checks separately.
+The script requires passing unit and integration results. Use `pwsh -NoProfile -File scripts/test.ps1 -Coverage` for [line and branch reports](docs/dotnet-coverage.md) and coverage enforcement. The [PR quality gates](docs/quality-gates.md) list the required checks and separate performance schedule. See the [final test evidence](docs/final-test-evidence.md) for actual runs, remaining gaps and release limitations.
 
 ```powershell
 Set-Location frontend
+npm.cmd ci
 npm.cmd run check
 npm.cmd run build
 npm.cmd run test:preview
 npx.cmd playwright install chromium
 npm.cmd run test:e2e
+npm.cmd run test:e2e:stack
 # With the local sign-in stack running
 node --use-system-ca scripts/smoke-local-auth.cjs
 ```
 
-The frontend checks include ESLint, Prettier, TypeScript and Vitest. Playwright covers responsive navigation, accessibility and simulated API and identity scenarios. The manager smoke test uses the actual local identity provider and API. The [invitation smoke test](docs/local-sign-in.md#invite-a-development-user) separately verifies recovery, pending status and denials with a fresh fictional user. See the [integration review](docs/frontend-integration-review.md) and [accessibility review](frontend/ACCESSIBILITY.md).
+The frontend CI job runs ESLint, Prettier, TypeScript, Vitest, the production build and both [Playwright suites](frontend/README.md#isolated-playwright-tests). The fast suite covers responsive navigation, accessibility and simulated failures. The stack suite exercises MFA sign-in, product creation, receiving, order confirmation and cancellation, sales analytics, stock conflicts and denied viewer writes against disposable Keycloak and PostgreSQL on local Docker. Only the separate manager and [invitation smoke tests](docs/local-sign-in.md#invite-a-development-user) need the development environment. See the [integration review](docs/frontend-integration-review.md) and [accessibility review](frontend/ACCESSIBILITY.md).
+
+### API load testing
+
+With PowerShell 7, local Docker and k6 v1.6.1 on PATH, start with `pwsh -NoProfile -File scripts/k6.ps1 -Profile smoke` from the repository root. Use `load`, `stress` or `soak` for paced concurrent users and `mixed` or `perf01` for fixed arrival rates. The runner creates disposable PostgreSQL and Keycloak instances, counts expected shortages separately and checks committed stock and orders. See [k6 profiles, environment and measured results](docs/k6-baseline.md).
 
 ## Limitations and next steps
 

@@ -1,0 +1,197 @@
+{
+  "backend": [
+    {
+      "suite": "RetailFlow.IntegrationTests",
+      "passed": 549,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "RetailFlow.UnitTests",
+      "passed": 142,
+      "failed": 0,
+      "skipped": 0
+    }
+  ],
+  "coverage": {
+    "LinesCovered": 4586,
+    "LinesTotal": 4849,
+    "BranchesCovered": 2163,
+    "BranchesTotal": 2566
+  },
+  "run": "47a1a877-d85d-452d-bc3e-ddf4394b9045",
+  "utc": "2026-12-23T00:13:51.913Z",
+  "trials": [
+    {
+      "number": 1,
+      "distinctKeys": 500,
+      "accepted": 100,
+      "insufficientStock": 400,
+      "unexpected": 0,
+      "oversoldUnits": 0,
+      "matchedOrders": 100,
+      "after": {
+        "onHand": 100,
+        "reserved": 100,
+        "available": 0,
+        "invalidBalances": 0,
+        "orders": 100,
+        "items": 100,
+        "reservations": 100,
+        "history": 100,
+        "outbox": 100,
+        "movements": 100,
+        "keys": 100,
+        "duplicateKeys": 0,
+        "pendingUnits": 100,
+        "peakReserved": 100
+      }
+    },
+    {
+      "number": 2,
+      "distinctKeys": 500,
+      "accepted": 100,
+      "insufficientStock": 400,
+      "unexpected": 0,
+      "oversoldUnits": 0,
+      "matchedOrders": 100,
+      "after": {
+        "onHand": 100,
+        "reserved": 100,
+        "available": 0,
+        "invalidBalances": 0,
+        "orders": 100,
+        "items": 100,
+        "reservations": 100,
+        "history": 100,
+        "outbox": 100,
+        "movements": 100,
+        "keys": 100,
+        "duplicateKeys": 0,
+        "pendingUnits": 100,
+        "peakReserved": 100
+      }
+    },
+    {
+      "number": 3,
+      "distinctKeys": 500,
+      "accepted": 100,
+      "insufficientStock": 400,
+      "unexpected": 0,
+      "oversoldUnits": 0,
+      "matchedOrders": 100,
+      "after": {
+        "onHand": 100,
+        "reserved": 100,
+        "available": 0,
+        "invalidBalances": 0,
+        "orders": 100,
+        "items": 100,
+        "reservations": 100,
+        "history": 100,
+        "outbox": 100,
+        "movements": 100,
+        "keys": 100,
+        "duplicateKeys": 0,
+        "pendingUnits": 100,
+        "peakReserved": 100
+      }
+    }
+  ],
+  "performance": [
+    {
+      "run": "ab78cfa44b8d45589cf2a7b6f999217e",
+      "metrics": {
+        "phase": "smoke",
+        "elapsed": 15.380689700000001,
+        "httpRequests": 62,
+        "requestsPerSecond": 4.031028595551212,
+        "expectedStockConflicts": 2,
+        "unexpectedConflicts": 0,
+        "dropped": 0,
+        "created": 7,
+        "errors": 0,
+        "errorRate": 0,
+        "clientMs": {
+          "p(95)": 61.399999999999864,
+          "p(99)": 341.3000000000002,
+          "max": 567,
+          "p(50)": 6.5
+        },
+        "httpOutcomes": {
+          "200": 53,
+          "201": 7,
+          "409": 2,
+          "429": 0,
+          "5xx": 0,
+          "transport": 0,
+          "other": 0,
+          "invalid_body": 0
+        },
+        "failed": []
+      },
+      "database": {
+        "valid": true,
+        "databaseBytes": 30573071,
+        "stores": 10,
+        "products": 1000,
+        "balances": 10000,
+        "expectedNewOrders": 7,
+        "orders": 10007,
+        "pending": 7,
+        "keys": 7,
+        "reservations": 14,
+        "movements": 14,
+        "outbox": 7,
+        "mismatches": 0
+      }
+    },
+    {
+      "run": "a715b94e511d470ab897aac803e3f361",
+      "metrics": {
+        "phase": "mixed",
+        "elapsed": 60.0005794,
+        "httpRequests": 1200,
+        "requestsPerSecond": 19.999806868531675,
+        "expectedStockConflicts": 0,
+        "unexpectedConflicts": 0,
+        "dropped": 0,
+        "created": 180,
+        "errors": 0,
+        "errorRate": 0,
+        "clientMs": {
+          "p(50)": 5,
+          "p(95)": 21,
+          "p(99)": 25.00999999999999,
+          "max": 44
+        },
+        "httpOutcomes": {
+          "200": 1020,
+          "201": 180,
+          "409": 0,
+          "429": 0,
+          "5xx": 0,
+          "transport": 0,
+          "other": 0,
+          "invalid_body": 0
+        },
+        "failed": []
+      },
+      "database": {
+        "valid": true,
+        "databaseBytes": 31873567,
+        "stores": 10,
+        "products": 1000,
+        "balances": 10000,
+        "expectedNewOrders": 195,
+        "orders": 10195,
+        "pending": 195,
+        "keys": 195,
+        "reservations": 390,
+        "movements": 390,
+        "outbox": 195,
+        "mismatches": 0
+      }
+    }
+  ]
+}

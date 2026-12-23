@@ -1,5 +1,11 @@
 # RetailFlow project status
 
+## Checkpoint J · Automated testing and quality assurance
+
+**Local verification passed on 22 December 2026.** The [acceptance report](checkpoint-j-acceptance-report.md) maps P130–P149 to code, execution results and open release criteria. All 936 counted tests passed with zero failures or skips. Across three trials, exactly 100 of 500 requests reserved stock each time. PostgreSQL recorded zero overselling.
+
+The [test strategy](testing-strategy.md), [quality gates](quality-gates.md) and [fault procedures](fault-injection.md) describe ongoing checks. Production acceptance still requires hosted identity and deployment verification, the full timed broker drill and a deployed performance run.
+
 ## Checkpoint I+ published on GitHub
 
 [Pull request #1](https://github.com/19nAm11/RetailFlow/pull/1) published I+01–I+04 at `5c8671f`. [Pull request #2](https://github.com/19nAm11/RetailFlow/pull/2) published I+05–I+25 after [CI passed](https://github.com/19nAm11/RetailFlow/actions/runs/50697182076). The verified source merge is [`a78626d`](https://github.com/19nAm11/RetailFlow/commit/a78626d334775aeb7512342d677dd8d856a54214). See the [publication report](checkpoint-i-plus/github-publication-report.md) for the commit list, file comparison, local verification and deployment limitations. The sections below describe each phase at its local acceptance point.
