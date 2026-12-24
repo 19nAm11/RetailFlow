@@ -214,7 +214,8 @@ public sealed partial class AccessPolicyTests
 
     private static async Task<IContainer> StartCatalogRedisAsync()
     {
-        var redis = new ContainerBuilder("redis:8.12.0-alpine").WithPortBinding(6379, assignRandomHostPort: true)
+        var redis = new ContainerBuilder(TestImages.Redis).WithPortBinding(6379, assignRandomHostPort: true)
+            .WithCreateParameterModifier(p => p.HostConfig!.PortBindings!["6379/tcp"][0].HostIP = "127.0.0.1")
             .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(6379)).Build();
         try
         {

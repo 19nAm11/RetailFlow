@@ -1,8 +1,8 @@
-using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using RetailFlow.Api.Authentication;
+using RetailFlow.Api.Http;
 using RetailFlow.Application.Access;
 using RetailFlow.Infrastructure.Configuration;
 using RetailFlow.Infrastructure.Persistence;
@@ -19,10 +19,11 @@ internal static class UserEndpoints
     {
         app.MapPost("/api/v1/users/onboarding", OnboardAsync).WithTags("Users")
             .RequireAuthorization(AccessPolicies.ExternalIdentity)
-            .RequireRateLimiting("InvitationAcceptance").Produces(StatusCodes.Status429TooManyRequests)
+            .WithMetadata(RequestBudget.Onboarding)
             .Produces<OnboardingResult>().ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized).ProducesProblem(StatusCodes.Status403Forbidden);
         app.MapGet("/api/v1/users/me", GetMeAsync).WithTags("Users").RequireAuthorization(AccessPolicies.Authenticated)
+            .WithMetadata(RequestBudget.Profile)
             .Produces<AccountProfile>().ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden);
 
@@ -74,11 +75,6 @@ internal static class UserEndpoints
         IOptions<AuthenticationOptions> options, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        if (http.Request.Query.Count != 0)
-        {
-            return TypedResults.BadRequest();
-        }
-
         var principal = http.User;
         var issuer = principal.FindFirstValue("iss");
         var subject = principal.FindFirstValue("sub");
@@ -162,12 +158,7 @@ internal static class UserEndpoints
         http.Response.Headers.CacheControl = "no-store";
         var query = http.Request.Query;
         var errors = new Dictionary<string, string[]>();
-        var limit = 25;
-        if (query.ContainsKey("limit") && (!int.TryParse(request.Limit, NumberStyles.None, CultureInfo.InvariantCulture, out limit) ||
-                limit is < 1 or > 100))
-        {
-            errors["limit"] = ["Use an integer between 1 and 100."];
-        }
+        var limit = QueryValues.ReadLimit(query, request.Limit, errors);
 
         var sort = query.ContainsKey("sort") ? request.Sort : "-createdAt";
         if (sort is not ("createdAt" or "-createdAt"))
@@ -178,7 +169,7 @@ internal static class UserEndpoints
         bool? enabled = null;
         if (query.ContainsKey("enabled"))
         {
-            if (bool.TryParse(request.Enabled, out var filter))
+            if (QueryValues.TryReadBoolean(request.Enabled, out var filter))
             {
                 enabled = filter;
             }
@@ -234,13 +225,19 @@ internal static class UserEndpoints
         ApplicationUserDirectory directory, CancellationToken cancellationToken)
     {
         http.Response.Headers.CacheControl = "no-store";
+        // Access administration must not let the caller grant themselves a store role.
+        var actorId = ApplicationAuthorization.GetActorId(http);
+        if (actorId == userId)
+        {
+            return TypedResults.Forbid();
+        }
+
         if (StoreRoles.GetPermissions(request.Role) == StorePermissions.None)
         {
             return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["role"] = ["Use viewer, associate, or manager."] });
         }
 
-        var result = await directory.ChangeMembershipAsync(ApplicationAuthorization.GetActorId(http), userId, storeId, request.Role,
-            cancellationToken);
+        var result = await directory.ChangeMembershipAsync(actorId, userId, storeId, request.Role, cancellationToken);
         return result.Status switch
         {
             MembershipChangeStatus.Missing => TypedResults.NotFound(),

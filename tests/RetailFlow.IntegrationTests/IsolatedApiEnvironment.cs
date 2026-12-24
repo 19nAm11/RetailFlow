@@ -23,7 +23,7 @@ internal sealed record IsolatedApiEnvironment(
     public const string Audience = "retailflow-api-e2e";
 
     public static async Task<int> RunAsync(byte[] realm, Func<IsolatedApiEnvironment, Task<int>> run,
-        PostgresLoadDiagnostics? diagnostics = null)
+        PostgresLoadDiagnostics? diagnostics = null, Action<IServiceCollection>? configureServices = null)
     {
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("RETAILFLOW_TEST_POSTGRES")) ||
             !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("RETAILFLOW_TEST_RABBITMQ")))
@@ -42,7 +42,7 @@ internal sealed record IsolatedApiEnvironment(
         using var cert = request.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(1));
         var spki = Convert.ToBase64String(SHA256.HashData(key.ExportSubjectPublicKeyInfo()));
 
-        var builder = new PostgreSqlBuilder("postgres:19.0-bookworm")
+        var builder = new PostgreSqlBuilder(TestImages.Postgres)
             .WithDatabase("retailflow_e2e")
             .WithPassword(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)))
             .WithCreateParameterModifier(p => p.HostConfig!.PortBindings!["5432/tcp"][0].HostIP = "127.0.0.1");
@@ -52,7 +52,7 @@ internal sealed record IsolatedApiEnvironment(
                 "-c", "pg_stat_statements.track=all", "-c", "pg_stat_statements.track_planning=on", "-c", "track_io_timing=on");
         }
         await using var postgres = builder.Build();
-        await using var provider = new ContainerBuilder("quay.io/keycloak/keycloak:26.8.2")
+        await using var provider = new ContainerBuilder(TestImages.Keycloak)
             .WithResourceMapping(realm, FilePath.Of("/opt/keycloak/data/import/retailflow-e2e-realm.json"), 1000, 0, UnixFileModes.UserRead)
             .WithResourceMapping(Encoding.UTF8.GetBytes(cert.ExportCertificatePem()), FilePath.Of("/tmp/test.crt"), 1000, 0, UnixFileModes.UserRead)
             .WithResourceMapping(Encoding.UTF8.GetBytes(key.ExportPkcs8PrivateKeyPem()), FilePath.Of("/tmp/test.key"), 1000, 0, UnixFileModes.UserRead)
@@ -91,9 +91,13 @@ internal sealed record IsolatedApiEnvironment(
         }
 
         await using var api = new PostgreSqlApiFactory(db, issuer, Audience, null, adminAcr: "2",
-            configureServices: services => diagnostics?.Configure(services),
+            configureServices: services =>
+            {
+                diagnostics?.Configure(services);
+                configureServices?.Invoke(services);
+            },
             allowLoopbackReadiness: true, discoveryTransport: transport);
-        api.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
+        api.UseDevelopmentLoopback();
         api.StartServer();
         var address = api.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         return await run(new IsolatedApiEnvironment(db, discovery, issuer, address, spki));

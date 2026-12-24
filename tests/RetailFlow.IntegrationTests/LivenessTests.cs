@@ -30,7 +30,7 @@ public sealed class LivenessTests
                     ["Redis:ConnectionString"] = redisConnectionString,
                     ["Redis:CatalogNamespace"] = "retailflow-liveness-test"
                 })));
-        using var client = configuredFactory.CreateClient();
+        using var client = configuredFactory.CreateClient(new() { BaseAddress = HttpsApiFactory.Address });
         using var response = await client.GetAsync("/api/v1/health/live");
 
         var redis = configuredFactory.Services.GetRequiredService<IOptions<RedisOptions>>().Value;

@@ -4,7 +4,9 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using RetailFlow.Api.Http;
 using static RetailFlow.IntegrationTests.IsolatedApiEnvironment;
 
 namespace RetailFlow.IntegrationTests;
@@ -120,7 +122,11 @@ internal static class K6Environment
                 }
             }
             return 0;
-        }, diagnostics);
+        }, diagnostics, services => services.Configure<ApiRateLimits>(limits =>
+        {
+            // This isolated capacity benchmark multiplexes all VUs through one identity and peer.
+            limits.Peer = limits.Reads = limits.OrderCreation = 100000;
+        }));
     }
 
     private static async Task SeedAsync(IsolatedApiEnvironment host, string root)

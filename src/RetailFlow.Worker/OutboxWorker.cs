@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Data.Common;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -36,8 +37,8 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IOptions<Operation
                     error is DbException or RetryLimitExceededException or RabbitMQClientException or IOException or TimeoutException)
                 {
                     metrics.PublishFailed("dispatch_interrupted");
-                    logger.LogWarning("Outbox batch interrupted by {FailureType}. Remaining claims can be recovered after their lease expires.",
-                        error.GetType().Name);
+                    logger.LogWarning((int)LogCode.DispatchInterrupted, "Outbox batch interrupted by {FailureType}. Remaining claims can be recovered after their lease expires.",
+                        OperationalLogging.Classify(error));
                 }
 
                 await Task.Delay(interval, stoppingToken);
@@ -63,8 +64,8 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IOptions<Operation
         foreach (var exhausted in claimed.Where(row => row.Quarantined))
         {
             metrics.PublishFailed("retry_budget_exhausted");
-            logger.LogError("Outbox event {EventId} of type {EventType} exhausted its retry budget after {AttemptCount} claims.",
-                exhausted.EventId, exhausted.EventType, exhausted.AttemptCount);
+            logger.LogError((int)LogCode.RetryBudgetExhausted, "Outbox event {EventId} of type {EventType} exhausted its retry budget after {AttemptCount} claims.",
+                exhausted.EventId, OperationalLogging.EventType(exhausted.EventType), exhausted.AttemptCount);
         }
 
         var batch = claimed.Where(row => !row.Quarantined).ToArray();
@@ -91,7 +92,7 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IOptions<Operation
             if (await outbox.RenewClaimAsync(delivery.EventId, claimToken, ClaimLease, stoppingToken) != 1)
             {
                 metrics.PublishFailed("claim_lost");
-                logger.LogWarning("Skipping outbox event {EventId} because its claim is no longer active", delivery.EventId);
+                logger.LogWarning((int)LogCode.ClaimInactive, "Skipping outbox event {EventId} because its claim is no longer active", delivery.EventId);
                 continue;
             }
 
@@ -108,7 +109,7 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IOptions<Operation
                 if (delivery.AttemptCount > 1)
                 {
                     metrics.PublishRetried();
-                    logger.LogInformation("Retrying publication of outbox event {EventId} with correlation {CorrelationId} on attempt {AttemptCount}",
+                    logger.LogInformation((int)LogCode.PublicationRetry, "Retrying publication of outbox event {EventId} with correlation {CorrelationId} on attempt {AttemptCount}",
                         delivery.EventId, message.CorrelationId, delivery.AttemptCount);
                 }
 
@@ -143,13 +144,13 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IOptions<Operation
             if (await outbox.MarkPublishedAsync(delivery.EventId, claimToken, stoppingToken) == 1)
             {
                 metrics.Published();
-                logger.LogInformation("Published outbox event {EventId} of type {EventType} with correlation {CorrelationId} on attempt {AttemptCount}",
-                    delivery.EventId, delivery.EventType, message.CorrelationId, delivery.AttemptCount);
+                logger.LogInformation((int)LogCode.Published, "Published outbox event {EventId} of type {EventType} with correlation {CorrelationId} on attempt {AttemptCount}",
+                    delivery.EventId, OperationalLogging.EventType(delivery.EventType), message.CorrelationId, delivery.AttemptCount);
             }
             else
             {
                 metrics.PublishFailed("claim_lost");
-                logger.LogWarning("Confirmation received after losing the outbox claim for event {EventId} with correlation {CorrelationId} on attempt {AttemptCount}",
+                logger.LogWarning((int)LogCode.ClaimLost, "Confirmation received after losing the outbox claim for event {EventId} with correlation {CorrelationId} on attempt {AttemptCount}",
                     delivery.EventId, message.CorrelationId, delivery.AttemptCount);
             }
         }
@@ -168,9 +169,9 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IOptions<Operation
             var quarantine = permanent || delivery.AttemptCount >= settings.OutboxMaxAttempts;
             var delay = TimeSpan.FromSeconds(Math.Min(60, 1 << Math.Min(delivery.AttemptCount - 1, 6)));
             var settled = await outbox.MarkFailedAsync(delivery.EventId, claimToken, code, quarantine, delay, stoppingToken) == 1;
-            logger.Log(quarantine && settled ? LogLevel.Error : LogLevel.Warning,
+            logger.Log(quarantine && settled ? LogLevel.Error : LogLevel.Warning, (int)LogCode.DeliveryFailed,
                 "Outbox delivery failed for {EventId} of type {EventType} with correlation {CorrelationId} on attempt {AttemptCount}. Code {ErrorCode}. Settled {Settled}. Quarantined {Quarantined}. Retry delay {RetryDelaySeconds}s",
-                delivery.EventId, delivery.EventType, correlationId, delivery.AttemptCount, code, settled, quarantine && settled,
+                delivery.EventId, OperationalLogging.EventType(delivery.EventType), correlationId, delivery.AttemptCount, code, settled, quarantine && settled,
                 settled && !quarantine ? delay.TotalSeconds : null);
         }
     }

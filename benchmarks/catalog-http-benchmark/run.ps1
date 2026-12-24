@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/../../scripts/compose-images.ps1"
+$images = Get-RetailFlowImages
 $suffix = [Guid]::NewGuid().ToString('N')
 $pg = "rf-catalog-http-pg-$suffix"
 $redis = "rf-catalog-http-redis-$suffix"
@@ -13,9 +15,9 @@ $env:POSTGRES_PASSWORD = [Guid]::NewGuid().ToString('N')
 
 try {
     Write-Output "Raw benchmark logs in $out"
-    docker run -d --name $pg --cpus 2 --memory 512m -p '127.0.0.1::5432' --env POSTGRES_USER --env POSTGRES_DB --env POSTGRES_PASSWORD postgres:19.0-bookworm | Out-Null
+    docker run -d --security-opt no-new-privileges --name $pg --cpus 2 --memory 512m -p '127.0.0.1::5432' --env POSTGRES_USER --env POSTGRES_DB --env POSTGRES_PASSWORD $images.postgres | Out-Null
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    docker run -d --name $redis --cpus 2 --memory 512m -p '127.0.0.1::6379' redis:8.12.0-alpine redis-server --save '' --appendonly no | Out-Null
+    docker run -d --security-opt no-new-privileges --name $redis --cpus 2 --memory 512m -p '127.0.0.1::6379' --cap-drop ALL --user redis --read-only --tmpfs /data $images.redis redis-server --save '' --appendonly no | Out-Null
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
         docker exec $pg pg_isready -q -h 127.0.0.1 -U catalog_bench -d catalog_bench

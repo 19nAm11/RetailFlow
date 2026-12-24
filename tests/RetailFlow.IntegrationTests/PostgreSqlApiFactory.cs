@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -22,11 +21,19 @@ internal sealed class PostgreSqlApiFactory(
     string? invitationClientId = null,
     Action<IServiceCollection>? configureServices = null,
     bool allowLoopbackReadiness = false,
-    HttpMessageHandler? discoveryTransport = null) : WebApplicationFactory<Program>
+    HttpMessageHandler? discoveryTransport = null) : HttpsApiFactory
 {
+    private bool loopback;
+
+    public void UseDevelopmentLoopback()
+    {
+        loopback = true;
+        UseKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0));
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment(Environments.Production);
+        builder.UseEnvironment(loopback ? Environments.Development : Environments.Production);
         builder.ConfigureAppConfiguration((_, configuration) =>
         {
             // Do not inherit a developer's database, Redis or identity provider settings.

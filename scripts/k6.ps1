@@ -25,6 +25,8 @@ if ($endpoint -notmatch '^(unix:///|npipe:////\./pipe/)') {
 $binary = (Get-Command $K6 -CommandType Application -ErrorAction Stop).Source
 $version = & $binary version
 if ($LASTEXITCODE -or $version -notmatch ' v1\.6\.1\b') { throw 'Install k6 v1.6.1 for comparable runs.' }
+. "$PSScriptRoot/compose-images.ps1"
+$images = Get-RetailFlowImages
 $phase = $Profile.ToLowerInvariant()
 $run = [guid]::NewGuid().ToString('N')
 $output = New-Item -ItemType Directory -Path (Join-Path $root "TestResults/k6/$run")
@@ -50,8 +52,8 @@ try {
         runtimeAvailableBytes = [GC]::GetGCMemoryInfo().TotalAvailableMemoryBytes
         logicalProcessors = [Environment]::ProcessorCount
         docker = (docker info --format '{{.ServerVersion}} CPU={{.NCPU}} MemoryBytes={{.MemTotal}}')
-        postgres = 'postgres:19.0-bookworm'
-        keycloak = 'quay.io/keycloak/keycloak:26.8.2'
+        postgres = $images.postgres
+        keycloak = $images.keycloak
         topology = 'Single local Release API over loopback HTTP, Docker PostgreSQL and Keycloak, no Worker, broker or Redis'
         workload = @{}
     }

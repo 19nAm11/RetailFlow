@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -18,8 +19,8 @@ public sealed class RabbitMqTopologyStartup(IOptions<MessagingOptions> options, 
             attempt.CancelAfter(TimeSpan.FromSeconds(15));
             try
             {
-                await RabbitMqTopology.DeclareAsync(options.Value.ConnectionUri, attempt.Token);
-                logger.LogInformation("Verified RabbitMQ topology for {Exchange} and {Queue}",
+                await RabbitMqTopology.VerifyAsync(options.Value.ConnectionUri, attempt.Token);
+                logger.LogInformation((int)LogCode.TopologyVerified, "Verified RabbitMQ topology for {Exchange} and {Queue}",
                     RabbitMqTopology.EventsExchange, RabbitMqTopology.AuditQueue);
                 return;
             }
@@ -27,8 +28,8 @@ public sealed class RabbitMqTopologyStartup(IOptions<MessagingOptions> options, 
                 error is RabbitMQClientException or IOException or TimeoutException or OperationCanceledException)
             {
                 var replyCode = (error as OperationInterruptedException)?.ShutdownReason?.ReplyCode;
-                logger.LogWarning("RabbitMQ topology verification failed with {FailureType} and AMQP reply code {ReplyCode}. Retrying in 15 seconds.",
-                    error.GetType().Name, replyCode);
+                logger.LogWarning((int)LogCode.TopologyFailed, "RabbitMQ topology verification failed with {FailureType} and AMQP reply code {ReplyCode}. Retrying in 15 seconds.",
+                    OperationalLogging.Classify(error), replyCode);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

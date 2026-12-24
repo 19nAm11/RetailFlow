@@ -14,7 +14,7 @@ export default defineConfig({
   outputDir: 'test-results/browser',
   forbidOnly: !!process.env.CI,
   workers: process.env.CI ? 2 : undefined,
-  use: { baseURL, trace: 'retain-on-failure' },
+  use: { baseURL, trace: 'off', screenshot: 'off', video: 'off' },
   projects: [
     {
       name: 'chromium',

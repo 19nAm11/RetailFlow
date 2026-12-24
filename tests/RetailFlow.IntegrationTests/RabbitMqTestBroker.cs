@@ -1,6 +1,12 @@
 using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
 using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Exceptions;
+using RetailFlow.Infrastructure.Messaging;
 
 namespace RetailFlow.IntegrationTests;
 
@@ -21,17 +27,19 @@ internal sealed class RabbitMqTestBroker : IAsyncDisposable
                 throw new InvalidOperationException("Use an empty, disposable RabbitMQ virtual host named retailflow_test_*.");
             }
 
+            await RabbitMqTopology.DeclareAsync(ConnectionUri.AbsoluteUri, CancellationToken.None);
             return;
         }
 
         const string user = "retailflow_tests";
         var password = Guid.NewGuid().ToString("N");
         var virtualHost = $"retailflow_test_{Guid.NewGuid():N}";
-        broker = new ContainerBuilder("rabbitmq:4.4.1-management")
+        broker = new ContainerBuilder(TestImages.RabbitMq)
             .WithEnvironment("RABBITMQ_DEFAULT_USER", user)
             .WithEnvironment("RABBITMQ_DEFAULT_PASS", password)
             .WithEnvironment("RABBITMQ_DEFAULT_VHOST", virtualHost)
             .WithPortBinding(AmqpPort, assignRandomHostPort: true)
+            .WithCreateParameterModifier(p => p.HostConfig!.PortBindings!["5672/tcp"][0].HostIP = "127.0.0.1")
             // A CLI probe running as root can create the Erlang cookie before the broker starts as rabbitmq.
             .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(AmqpPort))
             .Build();
@@ -42,9 +50,64 @@ internal sealed class RabbitMqTestBroker : IAsyncDisposable
             UserName = user,
             Password = password
         }.Uri;
+
+        // Docker's internal TCP probe can pass while the forwarded connection still closes before AMQP start.
+        // Check the exact endpoint used by the tests. Never retry a scenario or an external broker.
+        var probe = new ConnectionFactory { Uri = ConnectionUri, AutomaticRecoveryEnabled = false };
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await using var connection = await probe.CreateConnectionAsync(startup.Token);
+                await RabbitMqTopology.DeclareAsync(ConnectionUri.AbsoluteUri, startup.Token);
+                return;
+            }
+            catch (BrokerUnreachableException error) when (attempt < 5 && error.InnerException is IOException)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), startup.Token);
+            }
+        }
     }
 
     public ValueTask DisposeAsync() => broker?.DisposeAsync() ?? ValueTask.CompletedTask;
+
+    public async Task<Uri> CreateRestrictedAccountAsync(string profile, CancellationToken ct)
+    {
+        if (broker is null)
+        {
+            throw new InvalidOperationException("Account provisioning tests require an owned RabbitMQ container.");
+        }
+
+        using var stream = typeof(RabbitMqTestBroker).Assembly.GetManifestResourceStream("broker-permissions.json")!;
+        using var policy = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        var permissions = policy.RootElement.GetProperty(profile);
+        var username = $"restricted_{profile}";
+        var password = Guid.NewGuid().ToString("N");
+        var vhost = Uri.UnescapeDataString(ConnectionUri.AbsolutePath.TrimStart('/'));
+        const string passwordFile = "/tmp/retailflow-test-account-password";
+        await broker.CopyAsync(Encoding.UTF8.GetBytes(password + "\n"), passwordFile, 0, 0, UnixFileModes.UserRead, ct);
+        var provisioned = await broker.ExecAsync(["/bin/sh", "-ec",
+            "IFS= read -r password < \"$1\"; rm -f \"$1\"; exec gosu rabbitmq rabbitmqctl -q add_user \"$2\" \"$password\"",
+            "sh", passwordFile, username], ct);
+        if (provisioned.ExitCode != 0)
+        {
+            throw new InvalidOperationException("Restricted RabbitMQ account creation failed.");
+        }
+        await RunAdminAsync(["set_permissions", "-p", vhost, username,
+            permissions.GetProperty("configure").GetString()!,
+            permissions.GetProperty("write").GetString()!,
+            permissions.GetProperty("read").GetString()!]);
+        return new UriBuilder(ConnectionUri) { UserName = username, Password = password }.Uri;
+
+        async Task RunAdminAsync(string[] arguments)
+        {
+            var result = await broker.ExecAsync(["gosu", "rabbitmq", "rabbitmqctl", "-q", .. arguments], ct);
+            if (result.ExitCode != 0)
+            {
+                throw new InvalidOperationException("Restricted RabbitMQ account provisioning failed.");
+            }
+        }
+    }
 
     public async Task SetApplicationRunningAsync(bool running, CancellationToken cancellationToken)
     {

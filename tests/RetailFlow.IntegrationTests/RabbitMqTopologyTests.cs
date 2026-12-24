@@ -24,7 +24,59 @@ public sealed class RabbitMqTopologyTests : IAsyncLifetime
     public async Task DisposeAsync() => await broker.DisposeAsync();
 
     [Fact]
-    public async Task StartupDeclaresRepeatablyAndRabbitMqRoutesConfirmedAndDeadLetteredMessages()
+    public async Task RestrictedBrokerAccountsCannotConfigureTopologyOrUseUnrelatedResources()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = deadline.Token;
+        var worker = await broker.CreateRestrictedAccountAsync("worker", ct);
+        var recovery = await broker.CreateRestrictedAccountAsync("recovery", ct);
+        await RabbitMqTopology.VerifyAsync(worker.AbsoluteUri, ct);
+
+        await using var workerConnection = await new ConnectionFactory { Uri = worker }.CreateConnectionAsync(ct);
+        await using var recoveryConnection = await new ConnectionFactory { Uri = recovery }.CreateConnectionAsync(ct);
+
+        await Denied(workerConnection, channel => channel.ExchangeDeclareAsync("forbidden.exchange", ExchangeType.Direct, cancellationToken: ct));
+        await Denied(workerConnection, channel => channel.QueueDeleteAsync(RabbitMqTopology.AuditQueue, cancellationToken: ct));
+        await Denied(workerConnection, channel => channel.QueueBindAsync(RabbitMqTopology.AuditQueue,
+            RabbitMqTopology.EventsExchange, "forbidden", cancellationToken: ct));
+        await Denied(workerConnection, channel => channel.BasicPublishAsync(RabbitMqTopology.AuditReplayExchange,
+            "order.confirmed", mandatory: true, body: "{}"u8.ToArray(), cancellationToken: ct).AsTask());
+        await Denied(recoveryConnection, channel => channel.BasicPublishAsync(RabbitMqTopology.EventsExchange,
+            "order.confirmed", mandatory: true, body: "{}"u8.ToArray(), cancellationToken: ct).AsTask());
+        await Denied(recoveryConnection, channel => channel.BasicGetAsync(RabbitMqTopology.AuditQueue, autoAck: false, ct));
+        await Denied(recoveryConnection, channel => channel.QueueDeleteAsync(RabbitMqTopology.AuditDeadLetterQueue, cancellationToken: ct));
+
+        await using var replayChannel = await recoveryConnection.CreateChannelAsync(new CreateChannelOptions(true, true), ct);
+        await replayChannel.BasicPublishAsync(RabbitMqTopology.AuditReplayExchange, "order.confirmed",
+            mandatory: true, body: "{}"u8.ToArray(), cancellationToken: ct);
+        await using var consumer = await workerConnection.CreateChannelAsync(cancellationToken: ct);
+        var delivery = await ReadAsync(consumer, RabbitMqTopology.AuditQueue, ct);
+        await consumer.BasicRejectAsync(delivery.DeliveryTag, requeue: false, ct);
+        var deadLetter = await ReadAsync(replayChannel, RabbitMqTopology.AuditDeadLetterQueue, ct);
+        await replayChannel.BasicAckAsync(deadLetter.DeliveryTag, multiple: false, ct);
+        var wrongVhost = new UriBuilder(worker) { Path = "/unrelated" }.Uri;
+        await Assert.ThrowsAsync<BrokerUnreachableException>(
+            () => new ConnectionFactory { Uri = wrongVhost }.CreateConnectionAsync(ct));
+
+        // Removing a required queue must stop verification without recreating resources.
+        await using var operatorConnection = await new ConnectionFactory { Uri = broker.ConnectionUri }.CreateConnectionAsync(ct);
+        await using var operatorChannel = await operatorConnection.CreateChannelAsync(cancellationToken: ct);
+        await operatorChannel.QueueDeleteAsync(RabbitMqTopology.OrderAnalyticsQueue, cancellationToken: ct);
+        var missing = await Assert.ThrowsAnyAsync<OperationInterruptedException>(
+            () => RabbitMqTopology.VerifyAsync(worker.AbsoluteUri, ct));
+        Assert.Equal<ushort?>(404, missing.ShutdownReason?.ReplyCode);
+
+        async Task Denied(IConnection connection, Func<IChannel, Task> operation)
+        {
+            await using var channel = await connection.CreateChannelAsync(new CreateChannelOptions(true, true), ct);
+            var error = await Record.ExceptionAsync(() => operation(channel));
+            Assert.NotNull(error);
+            Assert.Equal((ushort)403, channel.CloseReason?.ReplyCode);
+        }
+    }
+
+    [Fact]
+    public async Task StartupVerifiesAndRabbitMqRoutesConfirmedAndDeadLetteredMessages()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var ct = timeout.Token;

@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -46,19 +47,8 @@ public sealed class EventRecovery(RetailFlowDbContext db, IOptions<MessagingOpti
             throw new EventRecoveryException("approval_fingerprint_mismatch");
         }
 
-        using var scope = logger.BeginScope(new Dictionary<string, object?>
-        {
-            ["EventId"] = plan.EventId,
-            ["CorrelationId"] = plan.CorrelationId,
-            ["RecoveryTarget"] = plan.Target.ToString(),
-            ["RecoveryFingerprint"] = plan.Fingerprint,
-            ["RecoveryTicket"] = approval.Ticket,
-            ["RecoveryOperator"] = approval.Operator,
-            ["RecoveryApprover"] = approval.Approver,
-            ["RecoveryDatabase"] = plan.Database,
-            ["RecoveryBroker"] = plan.Broker
-        });
-        logger.LogWarning("Approved event recovery started");
+        using var scope = logger.BeginScope(new LogCorrelation(plan.CorrelationId, plan.EventId, plan.Target.ToString()));
+        logger.LogWarning((int)LogCode.RecoveryStarted, "Approved event recovery started");
         try
         {
             if (target == EventRecoveryTarget.Outbox)
@@ -74,17 +64,17 @@ public sealed class EventRecovery(RetailFlowDbContext db, IOptions<MessagingOpti
                     throw new EventRecoveryException("outbox_state_changed");
                 }
 
-                logger.LogInformation("Released event to normal outbox dispatch");
+                logger.LogInformation((int)LogCode.OutboxReleased, "Released event to normal outbox dispatch");
                 return;
             }
 
             await ReplayDeadLetterAsync(target, message, ct);
-            logger.LogInformation("Replay publish confirmed and source acknowledgement sent");
+            logger.LogInformation((int)LogCode.ReplayConfirmed, "Replay publish confirmed and source acknowledgement sent");
         }
         catch (Exception error)
         {
-            logger.LogWarning("Event recovery interrupted. Failure {RecoveryFailure}",
-                error is EventRecoveryException known ? known.Message : error.GetType().Name);
+            logger.LogWarning((int)LogCode.RecoveryInterrupted, "Event recovery interrupted. Failure {FailureType}",
+                OperationalLogging.Classify(error));
             throw;
         }
     }
@@ -120,7 +110,7 @@ public sealed class EventRecovery(RetailFlowDbContext db, IOptions<MessagingOpti
         });
         var fingerprint = Convert.ToHexString(SHA256.HashData(binding));
         return (new EventRecoveryPlan(target, message.EventId, message.EventType, message.SchemaVersion, message.CorrelationId,
-            database, broker, row.QuarantinedAtUtc, row.AttemptCount, row.LastErrorCode, fingerprint), message);
+            database, broker, row.QuarantinedAtUtc, row.AttemptCount, OperationalLogging.OutboxError(row.LastErrorCode), fingerprint), message);
     }
 
     private async Task ReplayDeadLetterAsync(EventRecoveryTarget target, IntegrationEventEnvelope message, CancellationToken ct)

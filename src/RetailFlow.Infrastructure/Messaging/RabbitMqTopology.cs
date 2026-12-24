@@ -23,6 +23,13 @@ public static class RabbitMqTopology
 
     /// <summary>Declares and verifies the RetailFlow topology using acknowledged AMQP operations.</summary>
     public static async Task DeclareAsync(string connectionUri, CancellationToken cancellationToken)
+        => await WithChannelAsync(connectionUri, DeclareAsync, cancellationToken);
+
+    public static async Task VerifyAsync(string connectionUri, CancellationToken cancellationToken)
+        => await WithChannelAsync(connectionUri, VerifyAsync, cancellationToken);
+
+    private static async Task WithChannelAsync(string connectionUri,
+        Func<IChannel, CancellationToken, Task> operation, CancellationToken cancellationToken)
     {
         var factory = new ConnectionFactory
         {
@@ -34,7 +41,17 @@ public static class RabbitMqTopology
         };
         await using var connection = await factory.CreateConnectionAsync(cancellationToken);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken);
-        await DeclareAsync(channel, cancellationToken);
+        await operation(channel, cancellationToken);
+    }
+
+    // Passive checks require access to the existing resources, without permission to change topology.
+    public static async Task VerifyAsync(IChannel channel, CancellationToken cancellationToken)
+    {
+        await channel.ExchangeDeclarePassiveAsync(EventsExchange, cancellationToken);
+        foreach (var queue in new[] { AuditQueue, AuditDeadLetterQueue, OrderAnalyticsQueue, OrderAnalyticsDeadLetterQueue })
+        {
+            await channel.QueueDeclarePassiveAsync(queue, cancellationToken);
+        }
     }
 
     public static async Task DeclareAsync(IChannel channel, CancellationToken cancellationToken)

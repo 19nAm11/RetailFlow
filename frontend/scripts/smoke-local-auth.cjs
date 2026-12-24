@@ -12,7 +12,10 @@ const south = '3165fb9e-a50b-48b9-b840-3f278870ba02';
 
 async function main() {
   const [username, password] = readFileSync(
-    resolve(__dirname, '../../secrets/local-auth/manager-login.txt'),
+    resolve(
+      process.env.LOCALAPPDATA,
+      'RetailFlow/local-auth/manager-login.txt',
+    ),
     'utf8',
   )
     .trim()

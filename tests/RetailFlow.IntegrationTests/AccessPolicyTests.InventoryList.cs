@@ -1,9 +1,6 @@
-using System.Collections.Concurrent;
-using System.Data.Common;
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using RetailFlow.Application.Access;
 using RetailFlow.Domain.Catalog;
 using RetailFlow.Domain.Inventory;
@@ -16,7 +13,7 @@ public sealed partial class AccessPolicyTests
     [Fact]
     public Task InventoryListSearchProjectsOnlyRecordedStockAtTheSelectedStore()
     {
-        var sql = new ListQuerySql(command => command.Contains("FROM retailflow.inventory", StringComparison.Ordinal));
+        var sql = new SqlCapture(command => command.Contains("FROM retailflow.inventory", StringComparison.Ordinal));
         return RunAsync(async (db, api, ct) =>
         {
             var data = await SeedStoreResourcesAsync(db, ct);
@@ -217,21 +214,5 @@ public sealed partial class AccessPolicyTests
     {
         Assert.NotNull(cursor);
         return $"{path}&cursor={Uri.EscapeDataString(cursor)}";
-    }
-
-    private sealed class ListQuerySql(Func<string, bool> matches) : DbCommandInterceptor
-    {
-        public ConcurrentQueue<(string Text, object?[] Parameters)> Commands { get; } = new();
-
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
-            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
-        {
-            if (matches(command.CommandText))
-            {
-                Commands.Enqueue((command.CommandText, command.Parameters.Cast<DbParameter>().Select(parameter => parameter.Value).ToArray()));
-            }
-
-            return ValueTask.FromResult(result);
-        }
     }
 }

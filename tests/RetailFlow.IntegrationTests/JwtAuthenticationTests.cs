@@ -9,7 +9,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -119,6 +118,8 @@ public sealed class JwtAuthenticationTests
     private static void AssertNoTokenInLogs(BearerApi api, string token)
     {
         Assert.Contains(api.Logs, entry => entry.Contains("completed with", StringComparison.Ordinal));
+        api.Structured.AssertAbsent(token, PrivateClaim);
+        Assert.Contains(api.Structured.Records, row => row.GetProperty("Event").GetString() == "RequestCompleted");
         Assert.All(api.Logs, entry =>
         {
             Assert.False(entry.Contains(token, StringComparison.Ordinal), "The raw token was logged.");
@@ -172,9 +173,10 @@ public sealed class JwtAuthenticationTests
         MissingExpiration, NotYetValid, MissingSubject, MissingIssuedAt, FutureIssuedAt, Unsigned, WrongAlgorithm
     }
 
-    private sealed class BearerApi(RSA signingKey, string discoveryIssuer = Issuer) : WebApplicationFactory<Program>
+    private sealed class BearerApi(RSA signingKey, string discoveryIssuer = Issuer) : HttpsApiFactory
     {
         public ConcurrentQueue<string> Logs { get; } = new();
+        public OperationalCapture Structured { get; } = new();
         public ConcurrentQueue<string> MetadataRequests { get; } = new();
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -191,7 +193,7 @@ public sealed class JwtAuthenticationTests
                 });
             });
             builder.ConfigureLogging(logging => logging.ClearProviders().SetMinimumLevel(LogLevel.Trace)
-                .AddProvider(new CapturingLoggerProvider(Logs)));
+                .AddProvider(new CapturingLoggerProvider(Logs)).AddProvider(Structured));
             builder.ConfigureTestServices(services =>
             {
                 services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>

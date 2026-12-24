@@ -10,6 +10,8 @@ function Get-RequiredIntegrationCases {
     'ApiProcessExitRecoversWithOriginalKey(afterCommit: False)'
     'ApiProcessExitRecoversWithOriginalKey(afterCommit: True)'
     'DispatcherProcessExitAfterConfirmationRecoversAtRealLeaseExpiry'
+    'RestrictedInfrastructureAccountsRunBusinessWorkButCannotAdminister'
+    'ExistingSchemaCanTransferToMigrationOwnerWithoutLosingData'
 }
 
 function Assert-PassingTestRun([xml]$Report, [string]$Assembly) {

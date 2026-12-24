@@ -109,7 +109,7 @@ internal static class SalesAnalyticsEndpoints
         }
 
         var fillEmptyDays = false;
-        if (query.ContainsKey("includeEmpty") && !bool.TryParse(includeEmpty, out fillEmptyDays))
+        if (query.ContainsKey("includeEmpty") && !QueryValues.TryReadBoolean(includeEmpty, out fillEmptyDays))
         {
             errors["includeEmpty"] = ["Use true or false."];
         }
@@ -157,12 +157,7 @@ internal static class SalesAnalyticsEndpoints
         var errors = new Dictionary<string, string[]>();
         var query = http.Request.Query;
         var (storeIds, from, to) = ReadScope(request, query, errors, allowLimit: true);
-        var take = 10;
-        if (query.ContainsKey("limit") && (!int.TryParse(limit, NumberStyles.None, CultureInfo.InvariantCulture, out take) ||
-            take is < 1 or > 100))
-        {
-            errors["limit"] = ["Use an integer between 1 and 100."];
-        }
+        var take = QueryValues.ReadLimit(query, limit, errors, defaultLimit: 10);
 
         if (errors.Count != 0)
         {
@@ -200,7 +195,7 @@ internal static class SalesAnalyticsEndpoints
 
     private static Guid[] ReadStoreIds(string? value, Dictionary<string, string[]> errors)
     {
-        var storeIds = value?.Split(',').Select(part => Guid.TryParse(part, out var id) ? id : Guid.Empty).ToArray() ?? [];
+        var storeIds = value?.Split(',', 101).Select(part => QueryValues.TryReadId(part, out var id) ? id : Guid.Empty).ToArray() ?? [];
         if (storeIds.Length is < 1 or > 100 || storeIds.Contains(Guid.Empty) || storeIds.Distinct().Count() != storeIds.Length)
         {
             errors["storeIds"] = ["Supply between 1 and 100 distinct, nonempty store IDs."];
@@ -211,7 +206,8 @@ internal static class SalesAnalyticsEndpoints
 
     private static DateOnly? ReadDate(string? value, string field, Dictionary<string, string[]> errors)
     {
-        if (DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+        if (value is { Length: 10 } &&
+            DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
         {
             return date;
         }

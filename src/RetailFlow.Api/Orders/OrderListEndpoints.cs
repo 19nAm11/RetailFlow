@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
@@ -46,7 +45,7 @@ internal static class OrderListEndpoints
         Guid? storeId = null;
         if (query.ContainsKey("storeId"))
         {
-            if (Guid.TryParse(request.StoreId, out var id) && id != Guid.Empty)
+            if (QueryValues.TryReadId(request.StoreId, out var id))
             {
                 storeId = id;
             }
@@ -82,12 +81,7 @@ internal static class OrderListEndpoints
             errors["sort"] = ["Use createdAt or -createdAt."];
         }
 
-        var limit = 25;
-        if (query.ContainsKey("limit") && (!int.TryParse(request.Limit, NumberStyles.None, CultureInfo.InvariantCulture, out limit) ||
-                limit is < 1 or > 100))
-        {
-            errors["limit"] = ["Use an integer between 1 and 100."];
-        }
+        var limit = QueryValues.ReadLimit(query, request.Limit, errors);
 
         if (errors.Count > 0)
         {

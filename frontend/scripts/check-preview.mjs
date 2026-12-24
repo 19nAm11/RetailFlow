@@ -31,12 +31,34 @@ try {
       headers: { Accept: 'text/html', Origin: 'http://localhost:4999' },
     });
     assert.equal(response.status, status, path);
+    assert.equal(response.headers.get('x-frame-options'), 'DENY', path);
+    assert.equal(
+      response.headers.get('x-content-type-options'),
+      'nosniff',
+      path,
+    );
+    assert.equal(response.headers.get('referrer-policy'), 'no-referrer', path);
+    assert.equal(response.headers.get('cache-control'), 'no-store', path);
+    assert.match(
+      response.headers.get('permissions-policy'),
+      /camera=\(\)/,
+      path,
+    );
+    const policy = response.headers.get('content-security-policy');
+    assert.match(policy, /frame-ancestors 'none'/, path);
+    assert.match(policy, /script-src 'self'/, path);
     assert.equal(
       response.headers.get('access-control-allow-origin'),
       null,
       path,
     );
     const html = await response.text();
+    assert.match(
+      html,
+      /<meta http-equiv="Content-Security-Policy" content="default-src 'self';[^"]*connect-src 'self'/,
+      path,
+    );
+    assert.ok(html.indexOf('connect-src') < html.indexOf('<script'), path);
     assert.ok(
       html.includes(
         'name="robots" content="' +

@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,7 +24,7 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
     {
         if (!services.IsService(typeof(THandler)))
         {
-            logger.LogInformation("Consumption is idle for {Queue} until an event handler is registered", queue);
+            logger.LogInformation((int)LogCode.ConsumerIdle, "Consumption is idle for {Queue} until an event handler is registered", queue);
             return;
         }
 
@@ -39,12 +40,12 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
                 {
                     stoppingToken.ThrowIfCancellationRequested();
                     metrics.ConsumerFailed(queue, "session_failure");
-                    logger.LogWarning("Consumer connection for {Queue} failed with {FailureType}", queue, error.GetType().Name);
+                    logger.LogWarning((int)LogCode.ConsumerConnectionFailed, "Consumer connection for {Queue} failed with {FailureType}", queue, OperationalLogging.Classify(error));
                 }
 
                 if (!stoppingToken.IsCancellationRequested)
                 {
-                    logger.LogInformation("Reconnecting the consumer for {Queue} in {Seconds} seconds", queue, ReconnectDelay.TotalSeconds);
+                    logger.LogInformation((int)LogCode.ConsumerReconnecting, "Reconnecting the consumer for {Queue} in {Seconds} seconds", queue, ReconnectDelay.TotalSeconds);
                     await Task.Delay(ReconnectDelay, stoppingToken);
                 }
             }
@@ -71,7 +72,7 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
         await using var connection = await factory.CreateConnectionAsync(stoppingToken);
         connection.ConnectionShutdownAsync += (_, _) => SignalDisconnectAsync();
         await using var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
-        await RabbitMqTopology.DeclareAsync(channel, stoppingToken);
+        await channel.QueueDeclarePassiveAsync(queue, stoppingToken);
         await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: (ushort)settings.ConsumerPrefetch, global: false, stoppingToken);
 
         var consumer = new AsyncEventingBasicConsumer(channel);
@@ -89,7 +90,7 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
             }
             catch (Exception error) when (IsSessionFailure(error))
             {
-                logger.LogWarning("Consumer settlement for {Queue} failed with {FailureType}", queue, error.GetType().Name);
+                logger.LogWarning((int)LogCode.SettlementFailed, "Consumer settlement for {Queue} failed with {FailureType}", queue, OperationalLogging.Classify(error));
                 disconnected.TrySetResult("settlement_failure");
             }
         };
@@ -98,11 +99,11 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
         try
         {
             consumerTag = await channel.BasicConsumeAsync(queue, autoAck: false, consumer, stoppingToken);
-            logger.LogInformation("Consuming events from {Queue} with prefetch {Prefetch}", queue, settings.ConsumerPrefetch);
+            logger.LogInformation((int)LogCode.ConsumerStarted, "Consuming events from {Queue} with prefetch {Prefetch}", queue, settings.ConsumerPrefetch);
             var reason = await disconnected.Task.WaitAsync(stoppingToken);
             stoppingToken.ThrowIfCancellationRequested();
             metrics.ConsumerFailed(queue, reason);
-            logger.LogWarning("Consumer session ended for {Queue} with reason {Reason}", queue, reason);
+            logger.LogWarning((int)LogCode.SessionEnded, "Consumer session ended for {Queue} with reason {Reason}", queue, reason);
         }
         finally
         {
@@ -117,7 +118,7 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
                 }
                 catch (Exception error) when (IsSessionFailure(error))
                 {
-                    logger.LogDebug("Subscription cancellation for {Queue} ended with {FailureType}", queue, error.GetType().Name);
+                    logger.LogDebug((int)LogCode.SubscriptionCancellationFailed, "Subscription cancellation for {Queue} ended with {FailureType}", queue, OperationalLogging.Classify(error));
                 }
             }
         }
@@ -136,14 +137,17 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
             args.BasicProperties.ContentType, args.Redelivered, args.Body.ToArray());
         var outcome = await HandleAsync(delivery, cancellationToken).WaitAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        var eventId = Guid.TryParse(delivery.MessageId, out var parsedId) ? parsedId : (Guid?)null;
+        var correlationId = Guid.TryParse(delivery.CorrelationId, out var parsedCorrelation) ? parsedCorrelation : (Guid?)null;
         if (outcome == AuditDeliveryOutcome.Acknowledge)
         {
             await channel.BasicAckAsync(args.DeliveryTag, multiple: false, cancellationToken);
+            logger.LogInformation((int)LogCode.AcknowledgementSent,
+                "Sent acknowledgement for event {EventId} with correlation {CorrelationId} on {Queue}. Redelivery {Redelivered}",
+                eventId, correlationId, queue, delivery.Redelivered);
             return;
         }
 
-        var eventId = Guid.TryParse(delivery.MessageId, out var parsedId) ? parsedId : (Guid?)null;
-        var correlationId = Guid.TryParse(delivery.CorrelationId, out var parsedCorrelation) ? parsedCorrelation : (Guid?)null;
         var delay = outcome == AuditDeliveryOutcome.Retry
             ? EventRetryPolicy.GetDelay(args.Redelivered, args.BasicProperties.Headers)
             : null;
@@ -151,7 +155,7 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
         metrics.ConsumerFailed(queue, reason);
         if (delay is { } backoff)
         {
-            logger.LogInformation("Event {EventId} with correlation {CorrelationId} on {Queue} will be requeued after {RetryDelaySeconds}s. Redelivery {Redelivered}",
+            logger.LogInformation((int)LogCode.DeliveryRequeued, "Event {EventId} with correlation {CorrelationId} on {Queue} will be requeued after {RetryDelaySeconds}s. Redelivery {Redelivered}",
                 eventId, correlationId, queue, backoff.TotalSeconds, delivery.Redelivered);
             await Task.Delay(backoff, cancellationToken);
         }
@@ -164,7 +168,7 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
         }
         else
         {
-            logger.LogWarning("Rejected event {EventId} with correlation {CorrelationId} on {Queue} for dead lettering. Reason {Reason}. Redelivery {Redelivered}",
+            logger.LogWarning((int)LogCode.DeliveryRejected, "Rejected event {EventId} with correlation {CorrelationId} on {Queue} for dead lettering. Reason {Reason}. Redelivery {Redelivered}",
                 eventId, correlationId, queue, reason, delivery.Redelivered);
         }
     }
@@ -186,8 +190,8 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
             var retryable = EventRetryPolicy.IsTransient(error);
             var eventId = Guid.TryParse(delivery.MessageId, out var parsedId) ? parsedId : (Guid?)null;
             var correlationId = Guid.TryParse(delivery.CorrelationId, out var parsedCorrelation) ? parsedCorrelation : (Guid?)null;
-            logger.LogWarning("Event {EventId} with correlation {CorrelationId} on {Queue} failed with {FailureType}. Retryable {Retryable}",
-                eventId, correlationId, queue, error.GetType().Name, retryable);
+            logger.LogWarning((int)LogCode.HandlerFailed, "Event {EventId} with correlation {CorrelationId} on {Queue} failed with {FailureType}. Retryable {Retryable}",
+                eventId, correlationId, queue, OperationalLogging.Classify(error), retryable);
             return retryable ? AuditDeliveryOutcome.Retry : AuditDeliveryOutcome.Reject;
         }
         finally

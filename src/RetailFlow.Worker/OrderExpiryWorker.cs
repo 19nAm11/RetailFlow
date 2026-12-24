@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -27,7 +28,8 @@ public sealed class OrderExpiryWorker(IServiceScopeFactory scopes, IOptions<Oper
             }
             catch (Exception exception) when (IsDatabaseFailure(exception))
             {
-                logger.LogWarning(exception, "Could not find expired orders. The next poll will retry.");
+                logger.LogWarning((int)LogCode.ExpiryScanFailed, "Expiry scan failed with {FailureType}. Retry on next poll {Retryable}",
+                    OperationalLogging.Classify(exception), true);
             }
 
             await Task.Delay(pollInterval, stoppingToken);
@@ -50,23 +52,23 @@ public sealed class OrderExpiryWorker(IServiceScopeFactory scopes, IOptions<Oper
                 var outcome = await orders.ExpireAsync(candidate, stoppingToken);
                 if (outcome == OrderClosureOutcome.Closed)
                 {
-                    logger.LogInformation("Expired order {OrderId} at store {StoreId}", candidate.OrderId, candidate.StoreId);
+                    logger.LogInformation((int)LogCode.OrderExpired, "Expired order {OrderId} at store {StoreId}", candidate.OrderId, candidate.StoreId);
                 }
                 else if (outcome is OrderClosureOutcome.InsufficientStock or OrderClosureOutcome.ReservationConflict)
                 {
-                    logger.LogWarning("Expiry for order {OrderId} at store {StoreId} needs reconciliation. Outcome {Outcome}",
+                    logger.LogWarning((int)LogCode.ExpiryReconciliationRequired, "Expiry for order {OrderId} at store {StoreId} needs reconciliation. Outcome {Outcome}",
                         candidate.OrderId, candidate.StoreId, outcome);
                 }
             }
             catch (IntegrationEventSerializationException)
             {
-                logger.LogError("Could not serialize the expiry event for order {OrderId} at store {StoreId}",
+                logger.LogError((int)LogCode.ExpirySerializationFailed, "Could not serialize the expiry event for order {OrderId} at store {StoreId}",
                     candidate.OrderId, candidate.StoreId);
             }
             catch (Exception exception) when (IsDatabaseFailure(exception))
             {
-                logger.LogWarning(exception, "Expiry failed for order {OrderId} at store {StoreId}",
-                    candidate.OrderId, candidate.StoreId);
+                logger.LogWarning((int)LogCode.OrderExpiryFailed, "Expiry failed for order {OrderId} at store {StoreId} with {FailureType}. Retry on next sweep {Retryable}",
+                    candidate.OrderId, candidate.StoreId, OperationalLogging.Classify(exception), true);
             }
         }
 

@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Diagnostics;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -106,7 +107,7 @@ internal sealed class StoreProductCache(IOptions<RedisOptions> options, ILogger<
         }
         catch (Exception error) when (IsCacheFailure(error) || error is OperationCanceledException && !ct.IsCancellationRequested)
         {
-            logger.LogDebug("Catalog cache {Operation} failed with {FailureType}", operation, error.GetType().Name);
+            logger.LogDebug((int)LogCode.CacheOperationFailed, "Catalog cache {Operation} failed with {FailureType}", operation, OperationalLogging.Classify(error));
         }
 
         ct.ThrowIfCancellationRequested();
@@ -138,7 +139,7 @@ internal sealed class StoreProductCache(IOptions<RedisOptions> options, ILogger<
         }
         catch (Exception error) when (IsCacheFailure(error))
         {
-            logger.LogDebug("Catalog cache closed after {FailureType}", error.GetType().Name);
+            logger.LogDebug((int)LogCode.CacheCloseFailed, "Catalog cache closed after {FailureType}", OperationalLogging.Classify(error));
         }
     }
 

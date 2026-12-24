@@ -31,6 +31,12 @@ internal static class HttpContract
         return JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsByteArrayAsync(ct));
     }
 
+    public static async Task RateLimitedAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        await ProblemAsync(response, HttpStatusCode.TooManyRequests, ct, "rate-limit-exceeded");
+        Assert.InRange(response.Headers.RetryAfter!.Delta!.Value.TotalSeconds, 1, 60);
+    }
+
     public static async Task ProblemAsync(HttpResponseMessage response, HttpStatusCode status, CancellationToken ct, string? code = null)
     {
         var correlationId = AssertResponse(response, status);
@@ -54,7 +60,12 @@ internal static class HttpContract
         Assert.False(string.IsNullOrWhiteSpace(body.RootElement.GetProperty("detail").GetString()));
         Assert.Equal(correlationId, body.RootElement.GetProperty("correlationId").GetString());
         Assert.Equal($"urn:uuid:{correlationId}", body.RootElement.GetProperty("instance").GetString());
-        if (body.RootElement.TryGetProperty("errors", out var errors))
+        var hasErrors = body.RootElement.TryGetProperty("errors", out var errors);
+        if (status == HttpStatusCode.BadRequest)
+        {
+            Assert.True(hasErrors, $"Missing validation errors on {response.RequestMessage?.RequestUri?.AbsolutePath}.");
+        }
+        if (hasErrors)
         {
             Assert.NotEmpty(errors.EnumerateObject());
             foreach (var field in errors.EnumerateObject())

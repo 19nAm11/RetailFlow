@@ -112,6 +112,20 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
         var audit = await db.AccessAudit.AsNoTracking().OrderBy(entry => entry.Action).ToListAsync(ct);
         Assert.Equal(new[] { "membership.grant", "user.provision" }, audit.Select(entry => entry.Action));
         Assert.All(audit, entry => Assert.Equal((actor.Id, account.Id), (entry.ActorUserId, entry.TargetUserId)));
+        foreach (var entry in audit)
+        {
+            using var details = JsonDocument.Parse(entry.Details);
+            if (entry.Action == "membership.grant")
+            {
+                var role = Assert.Single(details.RootElement.EnumerateObject());
+                Assert.Equal("role", role.Name);
+                Assert.Equal(StoreRoles.Viewer, role.Value.GetString());
+            }
+            else
+            {
+                Assert.Empty(details.RootElement.EnumerateObject());
+            }
+        }
 
         Assert.NotNull(created.Headers.Location);
         using var adminView = await api.GetAsync(created.Headers.Location.ToString(), actor.IdentitySubject, ct, mfa: true);
@@ -221,7 +235,7 @@ public sealed class UserProvisioningTests(PostgreSqlTestDatabase database)
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         }
         using var limited = await api.AcceptAsync("guest", ct);
-        await HttpContract.ProblemAsync(limited, HttpStatusCode.TooManyRequests, ct, "rate-limit-exceeded");
+        await HttpContract.RateLimitedAsync(limited, ct);
         using var independent = await api.AcceptAsync("other", ct, verified: false);
         Assert.Equal(HttpStatusCode.OK, independent.StatusCode);
         Assert.Empty(await db.UserAccounts.ToListAsync(ct));

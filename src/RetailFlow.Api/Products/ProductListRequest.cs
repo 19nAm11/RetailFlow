@@ -1,5 +1,5 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
+using RetailFlow.Api.Http;
 using RetailFlow.Application.Catalog;
 using RetailFlow.Domain.Catalog;
 
@@ -7,8 +7,6 @@ namespace RetailFlow.Api.Products;
 
 internal sealed class ProductListRequest
 {
-    internal const int DefaultPageSize = 25;
-    internal const int MaxPageSize = 100;
     private static readonly string[] Parameters = ["search", "isActive", "sort", "limit", "cursor"];
     private static readonly string[] StoreParameters = [.. Parameters, "sku"];
 
@@ -45,7 +43,7 @@ internal sealed class ProductListRequest
         bool? isActive = null;
         if (query.ContainsKey("isActive"))
         {
-            if (bool.TryParse(IsActive, out var active))
+            if (QueryValues.TryReadBoolean(IsActive, out var active))
             {
                 isActive = active;
             }
@@ -61,12 +59,7 @@ internal sealed class ProductListRequest
             errors["sort"] = ["Use sku, -sku, name, or -name."];
         }
 
-        var limit = DefaultPageSize;
-        if (query.ContainsKey("limit") && (!int.TryParse(Limit, NumberStyles.None, CultureInfo.InvariantCulture, out limit) ||
-            limit is < 1 or > MaxPageSize))
-        {
-            errors["limit"] = [$"Use an integer between 1 and {MaxPageSize}."];
-        }
+        var limit = QueryValues.ReadLimit(query, Limit, errors);
 
         string? sku = null;
         if (allowExactSku && query.ContainsKey("sku"))

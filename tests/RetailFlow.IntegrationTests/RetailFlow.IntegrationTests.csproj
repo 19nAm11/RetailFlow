@@ -15,7 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
     <PackageReference Include="coverlet.msbuild" Version="6.0.4" PrivateAssets="all" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
@@ -26,6 +26,11 @@
   <ItemGroup>
     <ProjectReference Include="../../src/RetailFlow.Api/RetailFlow.Api.csproj" />
     <ProjectReference Include="../../src/RetailFlow.Worker/RetailFlow.Worker.csproj" />
+    <EmbeddedResource Include="../../compose.yaml" LogicalName="compose.yaml" />
+    <EmbeddedResource Include="../../compose.local-auth.yaml" LogicalName="compose.local-auth.yaml" />
+    <EmbeddedResource Include="../../scripts/database-roles.sql" LogicalName="database-roles.sql" />
+    <EmbeddedResource Include="../../scripts/database-runtime-grants.sql" LogicalName="database-runtime-grants.sql" />
+    <EmbeddedResource Include="../../config/rabbitmq/permissions.json" LogicalName="broker-permissions.json" />
     <EmbeddedResource Include="../../scripts/guard-dev-access.sql" LogicalName="RetailFlow.Tests.GuardDevAccess.sql" />
     <EmbeddedResource Include="../../config/keycloak/retailflow-dev-realm.json" LogicalName="RetailFlow.Tests.Realm.json" />
   </ItemGroup>

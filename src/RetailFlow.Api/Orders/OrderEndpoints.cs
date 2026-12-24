@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using RetailFlow.Api.Authentication;
+using RetailFlow.Api.Http;
 using RetailFlow.Application.Orders;
 using RetailFlow.Infrastructure.Persistence;
 
@@ -14,6 +15,7 @@ internal static class OrderEndpoints
         OrderListEndpoints.Map(app);
 
         app.MapGet("/api/v1/orders/{id:guid}", GetAsync)
+            .WithMetadata(new IgnoredStoreHint())
             .WithName("GetOrderById")
             .WithTags("Orders")
             .WithSummary("Get an order by ID")
@@ -26,6 +28,7 @@ internal static class OrderEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         app.MapGet("/api/v1/orders/{id:guid}/events", GetEventsAsync)
+            .WithMetadata(new IgnoredStoreHint())
             .WithName("GetOrderEvents")
             .WithTags("Orders")
             .WithSummary("Get the order's business event history")
@@ -37,6 +40,7 @@ internal static class OrderEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         app.MapPost("/api/v1/orders/{id:guid}/confirm", ConfirmAsync)
+            .WithMetadata(new IgnoredStoreHint())
             .WithName("ConfirmOrder")
             .WithTags("Orders")
             .WithSummary("Confirm a reserved order")
@@ -52,6 +56,7 @@ internal static class OrderEndpoints
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         app.MapPost("/api/v1/orders/{id:guid}/cancel", CancelAsync)
+            .WithMetadata(new IgnoredStoreHint())
             .WithName("CancelOrder")
             .WithTags("Orders")
             .WithSummary("Cancel a reserved order")
@@ -67,6 +72,7 @@ internal static class OrderEndpoints
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         app.MapPost(CreateOrderRequest.Route, CreateAsync)
+            .WithMetadata(RequestBudget.OrderCreation)
             .WithName("CreateOrder")
             .WithTags("Orders")
             .WithSummary("Create an order")

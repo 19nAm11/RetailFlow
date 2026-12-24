@@ -1,5 +1,5 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RetailFlow.Api.Authentication;
@@ -15,8 +15,6 @@ namespace RetailFlow.Api.Stores;
 internal static class StoreEndpoints
 {
     private const string GetStoreRoute = "GetStore";
-    private const int DefaultPageSize = 25;
-    private const int MaxPageSize = 100;
     private static readonly string[] ListQueryParameters = ["limit", "sort", "code", "search", "isActive", "cursor"];
 
     public static void MapRetailFlowStores(this WebApplication app)
@@ -40,6 +38,7 @@ internal static class StoreEndpoints
             .ProducesProblem(StatusCodes.Status415UnsupportedMediaType);
         var stores = app.MapGroup("/api/v1/stores/{storeId:guid}").WithTags("Stores").RequireAuthorization(AccessPolicies.StoreRead);
         stores.MapGet("/orders/{orderId:guid}", GetOrderAsync).WithName(OrderEndpoints.GetOrderRoute)
+            .WithMetadata(new IgnoredStoreHint())
             .Produces<OrderDetails>().ProducesProblem(StatusCodes.Status404NotFound);
 
         app.MapPost("/api/v1/analytics/orders/summary", GetOrderSummariesAsync)
@@ -52,12 +51,7 @@ internal static class StoreEndpoints
     {
         http.Response.Headers.CacheControl = "no-store";
         var errors = new Dictionary<string, string[]>();
-        var limit = DefaultPageSize;
-        if (http.Request.Query.ContainsKey("limit") && (!int.TryParse(request.Limit, NumberStyles.None, CultureInfo.InvariantCulture,
-                out limit) || limit is < 1 or > MaxPageSize))
-        {
-            errors["limit"] = [$"Use an integer between 1 and {MaxPageSize}."];
-        }
+        var limit = QueryValues.ReadLimit(http.Request.Query, request.Limit, errors);
 
         var sort = http.Request.Query.ContainsKey("sort") ? request.Sort : "code";
         if (sort is not ("code" or "-code"))
@@ -88,7 +82,7 @@ internal static class StoreEndpoints
         bool? isActive = null;
         if (http.Request.Query.ContainsKey("isActive"))
         {
-            if (bool.TryParse(request.IsActive, out var active))
+            if (QueryValues.TryReadBoolean(request.IsActive, out var active))
             {
                 isActive = active;
             }
@@ -144,8 +138,7 @@ internal static class StoreEndpoints
         switch (result)
         {
             case CreateStoreResult.Created(var store):
-                logger.LogInformation("Store {StoreId} with code {StoreCode} created by {ActorUserId}.",
-                    store.Id, store.Code, ApplicationAuthorization.GetActorId(http));
+                logger.LogInformation((int)LogCode.StoreCreated, "Store {StoreId} created", store.Id);
                 return TypedResults.CreatedAtRoute(StoreWriteResponse.From(store), GetStoreRoute, new { storeId = store.Id });
             case CreateStoreResult.Invalid(var field, var message):
                 return TypedResults.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
@@ -174,8 +167,7 @@ internal static class StoreEndpoints
             case UpdateStoreResult.Success(var store, var changed):
                 if (changed)
                 {
-                    logger.LogInformation("Store {StoreId} updated by {ActorUserId}. Active: {IsActive}.",
-                        store.Id, ApplicationAuthorization.GetActorId(http), store.IsActive);
+                    logger.LogInformation((int)LogCode.StoreUpdated, "Store {StoreId} updated. Active {IsActive}", store.Id, store.IsActive);
                 }
 
                 return TypedResults.Ok(StoreWriteResponse.From(store));

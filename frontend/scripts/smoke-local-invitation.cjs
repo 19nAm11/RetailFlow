@@ -12,7 +12,7 @@ let step = 'read the local invitation';
 
 async function readMail() {
   const login = readFileSync(
-    resolve(__dirname, '../../secrets/local-auth/mailpit-auth'),
+    resolve(process.env.LOCALAPPDATA, 'RetailFlow/local-auth/mailpit-auth'),
     'utf8',
   ).trim();
   async function get(path) {

@@ -26,8 +26,9 @@ public sealed class PostgreSqlTestDatabase : IAsyncLifetime
             return;
         }
 
-        _container = new PostgreSqlBuilder("postgres:19.0-bookworm")
+        _container = new PostgreSqlBuilder(TestImages.Postgres)
             .WithDatabase("postgres")
+            .WithCreateParameterModifier(p => p.HostConfig!.PortBindings!["5432/tcp"][0].HostIP = "127.0.0.1")
             .WithPassword(Guid.NewGuid().ToString("N"))
             .Build();
 

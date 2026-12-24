@@ -150,7 +150,7 @@ public sealed partial class AccessPolicyTests
 
     private static HttpClient StartLoopbackClient(PostgreSqlApiFactory host)
     {
-        host.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        host.UseDevelopmentLoopback();
         host.StartServer();
         var server = host.Services.GetRequiredService<IServer>();
         var address = new Uri(Assert.Single(server.Features.Get<IServerAddressesFeature>()!.Addresses));

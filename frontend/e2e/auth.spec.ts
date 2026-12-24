@@ -2203,12 +2203,11 @@ test('filters movement history by store, product, UTC dates, and type, then page
   await picker.getByRole('button', { name: 'Search', exact: true }).click();
   await picker.getByLabel('Product', { exact: true }).selectOption(product.id);
   await picker.getByRole('button', { name: 'Apply product filter' }).click();
+  await expect.poll(() => requests.at(-1)?.get('productId')).toBe(product.id);
   await expect(table.getByText('Supplier delivery')).toBeVisible();
   await expect(
     table.getByRole('row').filter({ hasText: 'Expiry release' }),
   ).toHaveCount(0);
-  expect(requests.at(-1)?.get('productId')).toBe(product.id);
-
   await page.getByLabel('From date (UTC)').fill('2026-12-18');
   await page.getByLabel('Through date (UTC)').fill('2026-12-17');
   await page.getByLabel('Movement type').selectOption('receipt');

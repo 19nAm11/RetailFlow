@@ -3,7 +3,8 @@
 param([ValidatePattern('^invite-[a-z0-9]{3,24}$')][string]$Username)
 
 $ErrorActionPreference = 'Stop'
-$settings = ConvertFrom-StringData (Get-Content -LiteralPath "$PSScriptRoot/../secrets/local-auth/.env" -Raw)
+$stateDirectory = & "$PSScriptRoot/local-secret-store.ps1"
+$settings = ConvertFrom-StringData (Get-Content -LiteralPath (Join-Path $stateDirectory '.env') -Raw)
 $template = Get-Content -LiteralPath "$PSScriptRoot/../config/keycloak/retailflow-dev-realm.json" -Raw | ConvertFrom-Json
 $admin = Invoke-RestMethod 'https://localhost:8443/realms/master/protocol/openid-connect/token' -MaximumRedirection 0 -Method Post -Body @{
     client_id = 'admin-cli'
@@ -59,7 +60,7 @@ if ($Username) {
     $user = (Invoke-LocalRealm "/users?exact=true&username=$Username")[0]
     if (!$user.id -or $user.email -cne "$Username@retailflow.invalid") { throw 'Invitation identity mismatch.' }
     Invoke-LocalRealm "/users/$($user.id)/execute-actions-email?lifespan=1800" Put $actions
-    Write-Host 'Open the local inbox at http://127.0.0.1:8025 with the ignored secrets/local-auth/mailpit-auth credentials.'
+    Write-Host 'Open the local inbox at http://127.0.0.1:8025 with the private %LOCALAPPDATA%/RetailFlow/local-auth/mailpit-auth credentials.'
     return
 }
 

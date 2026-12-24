@@ -20,7 +20,35 @@ internal static class QueryTimestamp
         return null;
     }
 
-    public static bool TryReadUtc(string? value, out DateTimeOffset timestamp) =>
-        DateTimeOffset.TryParseExact(value, ["yyyy-MM-dd'T'HH:mm:ss.FFFFFF'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFzzz"],
-            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out timestamp) && timestamp.Offset == TimeSpan.Zero;
+    public static bool TryReadUtc(string? value, out DateTimeOffset timestamp)
+    {
+        timestamp = default;
+        if (value is null)
+        {
+            return false;
+        }
+
+        // Optional F digits in TryParseExact also accept a bare decimal point.
+        var utc = value.AsSpan();
+        if (value.EndsWith('Z'))
+        {
+            utc = utc[..^1];
+        }
+        else if (value.EndsWith("+00:00", StringComparison.Ordinal) || value.EndsWith("-00:00", StringComparison.Ordinal))
+        {
+            utc = utc[..^6];
+        }
+        else
+        {
+            return false;
+        }
+
+        if (utc.Length != 19 && (utc.Length is < 21 or > 26 || utc[19] != '.' || utc[20..].ContainsAnyExceptInRange('0', '9')))
+        {
+            return false;
+        }
+
+        return DateTimeOffset.TryParseExact(utc, "yyyy-MM-dd'T'HH:mm:ss.FFFFFF",
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out timestamp);
+    }
 }
