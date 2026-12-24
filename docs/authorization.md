@@ -62,7 +62,7 @@ The other five identities have the same expected status across the table.
 | Unknown subject without an invitation | `403 forbidden` |
 | Pending user without an invitation claim | `403 forbidden` |
 
-The membership PUT updates an existing grant. [Creation tests](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.SuccessContracts.cs) separately require `201` on first grant. [Invitation tests](../tests/RetailFlow.IntegrationTests/UserProvisioningTests.cs) enable the invitation client and check allowed onboarding, disabled invitees, incomplete claims and attempted privilege assignment. [JWT tests](../tests/RetailFlow.IntegrationTests/JwtAuthenticationTests.cs) cover additional token faults.
+The membership PUT updates another account's existing grant. A PUT targeting the authenticated Admin's own local user ID returns `403` for every role, including a previous grant that has been revoked. A different MFA-authorized Admin must grant or change that assignment. Existing assignments and revocation behavior are unchanged. [Creation tests](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.SuccessContracts.cs) separately require `201` on first grant. [Invitation tests](../tests/RetailFlow.IntegrationTests/UserProvisioningTests.cs) enable the invitation client and check allowed onboarding, disabled invitees, incomplete claims and attempted privilege assignment. [JWT tests](../tests/RetailFlow.IntegrationTests/JwtAuthenticationTests.cs) cover additional token faults.
 
 ### Isolation and denial checks
 
@@ -71,7 +71,37 @@ The membership PUT updates an existing grant. [Creation tests](../tests/RetailFl
 - An order outside the caller's visibility returns `404` on direct lookup, event history and lifecycle actions. This avoids disclosing its existence. A foreign order ID under an accessible parent also returns `404`. A caller who can see an order but lacks write access receives `403` on confirm and cancel.
 - Denials must return only the standard Problem Details fields and omit resource locations and replay headers. The tests compare PostgreSQL snapshots before and after denied requests, including account and membership state, access audits, stores, products, stock, movements, orders, reservations, events, idempotency and outbox rows. Approved changes run afterward.
 
-**Review result.** No missing access controls were observed on the 40 tested protected operations. The remaining production routes are the two liveness paths and two network-restricted readiness paths. Local OpenAPI exposure and probe access are tested separately. These in-process tests do not verify deployed proxy trust, real identity-provider configuration or revocation of an already issued provider token.
+### Endpoint review, 23 December 2026
+
+The [operation inventory](../tests/RetailFlow.IntegrationTests/ApiSurface.cs) covers 40 protected operations and four health routes. The previous single-role matrix missed one case. An MFA-authorized Admin could use membership PUT on their own account to acquire operational write permissions. Before the fix, the first grant returned `201` and both Viewer promotion and revoked membership reactivation returned `200`. [UserEndpoints](../src/RetailFlow.Api/Users/UserEndpoints.cs) now compares the authorized local actor ID with the route target before calling the directory. The [regression tests](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.StoreBoundaries.cs) check denial without changes to PostgreSQL, separate approval with an audit record and subsequent access using the existing token.
+
+| Reviewed input | Enforcement |
+| --- | --- |
+| Onboarding and profile | Validated issuer and subject select the account. Invitations can create a pending account. No request can set global Admin. |
+| User and membership administration, global products, store changes | Local Admin and MFA on every operation. Membership PUT accepts only a role. Provisioning validates initial store IDs for the new account. |
+| Store discovery, orders without a store filter | Visible stores constrain rows before pagination. Each request uses current account and membership state. |
+| Inventory, catalog and nested resources | Route store policies apply before reads and cache access. Products are shared master data. Balances, movements and orders use the selected store, including when the same SKU exists elsewhere. |
+| Order creation and adjustments | Reauthorize the body store for the specific write before any replay, reservation or stock change. The server supplies the actor ID. |
+| Order ID, events and terminal actions | Resolve visibility from the stored order. Check write access at its owning store for confirmation and cancellation. Legacy query hints cannot override that store. |
+| Movement history, low stock, replenishment, reports | Check the query store for the operation. All stores in analytics query lists and the order summary body must be authorized. A mixed selection fails as a whole. |
+| Health and documentation | Two liveness paths, two peer-restricted readiness paths and Development-only loopback OpenAPI. None returns business data. |
+
+No cross-store disclosure was reproduced. The mixed-role tests downgrade a Manager to Viewer and then revoke one store while preserving Manager access elsewhere. They check order replays, hidden child IDs, stock alerts, reservation counts and continued access to the retained store. Authorization takes effect on the next request. These tests do not guarantee cancellation of in-flight transactions or provider token revocation. Verify gateway and identity-provider controls separately.
+
+The local Release build and whitespace verification passed. The selected integration runs in `TestResults/access-review/regression.trx` and `additional.trx` passed 190 and 14 cases respectively, with five shared cases, 199 distinct passes, zero failures and zero skips. These include the endpoint inventory, all 14 permission matrix identities and the five new boundary cases. The earlier `before.trx` contains the three expected failures that demonstrated self-assignment.
+
+### Existing deployments
+
+The guard affects future requests. It leaves existing grants intact. An authorized operator can review earlier successful self-assignments with this read-only query. Compare each result with current memberships and later approvals or revocations before taking action. The query does not identify changes made outside the audited workflow.
+
+```sql
+SELECT target_user_id, store_id, action, occurred_at
+FROM retailflow.access_audit
+WHERE actor_user_id = target_user_id
+  AND outcome = 'succeeded'
+  AND action IN ('membership.grant', 'membership.update', 'membership.reactivate')
+ORDER BY occurred_at DESC;
+```
 
 ## Applying policies to routes
 

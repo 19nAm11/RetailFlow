@@ -2,7 +2,7 @@
 
 ## Decision
 
-Choose administrator invitations for this single RetailFlow installation. The local provider is Keycloak 26.8.2 in [Compose](../../compose.local-auth.yaml). The SPA also supports Auth0. Its hosted tenant is a documented option, not a verified deployment. Public self-registration was off, no mail transport or invitation flow was configured and the API allowed only MFA-authorized administrators to pre-provision accounts. The existing identity key is the exact, case-sensitive issuer and subject pair. Store memberships grant viewer, associate or manager permissions independently of global administration.
+Choose administrator invitations for this single RetailFlow installation. The local provider is Keycloak 26.8.4 in [Compose](../../compose.local-auth.yaml). The SPA also supports Auth0. Its hosted tenant is a documented option, not a verified deployment. Public self-registration was off, no mail transport or invitation flow was configured and the API allowed only MFA-authorized administrators to pre-provision accounts. The existing identity key is the exact, case-sensitive issuer and subject pair. Store memberships grant viewer, associate or manager permissions independently of global administration.
 
 | Option | Fit and risk |
 | --- | --- |

@@ -4,13 +4,19 @@ All paths in the endpoint tables are relative to `/api/v1`. The tables describe 
 
 ## Transport and data conventions
 
+- Every operation can return `429 rate-limit-exceeded` with `Retry-After` in seconds. Wait before retrying and keep the original order idempotency key. See [request limits, authentication and replica behavior](api-request-limits.md).
 - Use HTTPS. Successful responses with bodies use `application/json`. Requests with JSON bodies use `Content-Type: application/json`. API errors use `application/problem+json`. A `204` response has no body.
-- JSON property names are camelCase. IDs are UUID strings. Timestamps are RFC 3339 UTC strings, with UTC indicated by `Z`. Date filters accept timestamps in that same format. Quantities are JSON integers within signed 32-bit storage limits and any narrower endpoint bounds.
+- JSON property names are case-sensitive camelCase. Body and query identifiers use nonempty, hyphenated UUID strings (8-4-4-4-12). Query IDs cannot have surrounding whitespace. Quantities are JSON integers within signed 32-bit storage limits and any narrower endpoint bounds.
+- Timestamp filters and summary windows require UTC, seconds and either `Z` or a numeric zero offset. An optional decimal point must be followed by one to six digits. Use `2026-01-01T12:00:00.123456Z` or encode the plus in `+00:00` as `%2B` in query strings. Supplied windows require start < end and exclude the end. Daily chart endpoints use UTC calendar dates instead.
+- Business endpoints accept only the documented query options. Omit the query string for operations without filters. Supply each option once. Boolean filters accept `true` or `false` case-insensitively. Use one to three ASCII digits for `limit`, with a value from 1 through 100. A sign, whitespace or additional padding beyond three digits is invalid.
+- For compatibility, both stock detail paths, both order detail paths, order event history, confirmation and cancellation tolerate one well-formed `storeId` query hint. It never selects the store or grants access. The route or persisted order determines the scope. Malformed hints and extra parameters are invalid.
 - Schema fields are required unless marked optional. A nullable response field is present with a `null` value where appropriate. Reject unknown request properties, invalid enum values, and duplicate singleton parameters. Clients should tolerate new response fields.
 - The API limits request bodies to 64 KiB. Order and list endpoints use the contract bounds of 50 order lines and 100 results per page. APIs that accept controlled text validate lengths after trimming. Canonicalize SKU and store code inputs by trimming and uppercasing. Preserve opaque credentials and idempotency keys as issued.
 - Protected responses use `Cache-Control: no-store`. Route scope and the authenticated actor determine ownership. Requests never supply server-managed balances, actor IDs for stock/order actions, order status, or deadlines as writable fields.
 
 ## Authentication and authorization
+
+Send all requests over HTTPS. Only Development loopback permits HTTP. Other plaintext requests return `400 https-required` without redirection. Browser access from a separate origin requires an explicit HTTPS allowlist entry. [CORS, transport and security headers](http-security.md)
 
 Use `Authorization: Bearer <access-token>` on protected requests. The React client signs in with an OpenID Connect provider using Authorization Code with PKCE and sends an API-audience access token. Keep tokens out of URLs, persistent browser storage, and logs. The API validates the issuer, audience, signature, and lifetime. Local account disablement and membership revocation take effect on the next request, even with the same token. Provider-side revocation of a still-valid JWT requires deployment integration. Sign-in, token issuance, and sign-out use provider flows. Deployed Admin access requires MFA enforced by the identity policy. [RetailFlow OIDC setup](oidc-authentication.md) · [Bearer token usage](https://www.rfc-editor.org/rfc/rfc6750.html) · [OAuth security guidance](https://www.rfc-editor.org/rfc/rfc9700.html)
 
@@ -210,7 +216,7 @@ Analytics endpoints read committed order and inventory records directly from Pos
 | `GET /admin/users/{userId}` | `AdminOnly` | `200 AdminUser`. | `404` user. |
 | `POST /admin/users` | `AdminOnly` | `ProvisionUserRequest`. `201 AdminUser`. `Location` points to the user detail route. | `400` validation, `404` referenced store, `409 identity-already-provisioned`, `413` body limit, `415` content type. |
 | `GET /admin/users/{userId}/store-memberships/{storeId}` | `AdminOnly` | `200 Membership` for an active grant. | `404` user, store, or active membership. |
-| `PUT /admin/users/{userId}/store-memberships/{storeId}` | `AdminOnly` | `UpsertMembershipRequest`. `201 Membership` with the membership URI in `Location` on first creation, `200 Membership` on update, reactivation, or unchanged repeat. | `400` validation, `404` user or store, `413` body limit, `415` content type. |
+| `PUT /admin/users/{userId}/store-memberships/{storeId}` | `AdminOnly` | `UpsertMembershipRequest`. `201 Membership` with the membership URI in `Location` on first creation, `200 Membership` on update, reactivation, or unchanged repeat. | `400` validation, `403` when the caller targets their own account, `404` user or store, `413` body limit, `415` content type. |
 | `DELETE /admin/users/{userId}/store-memberships/{storeId}` | `AdminOnly` | No body. `204` once no active grant remains. An existing row is revoked, with its history retained. | `404` user or store. No active membership on a known account/store pair already satisfies the request. |
 | `GET /health/live` | `Public` | `200 Health`. | `503` if the process can respond but is unhealthy. No dependency details. |
 | `GET /health/ready` | `OperationsOnly` | `200 Health` when the API can serve database-backed requests. | `503` when PostgreSQL or required startup state is unavailable. Broker downtime alone leaves the API ready. |
@@ -237,6 +243,9 @@ The unversioned `/health/live` and `/health/ready` paths also support infrastruc
 | `CreateOrderRequest` | One nonempty `storeId: UUID` and `items: OrderLineInput[]` with 1-50 entries. Each item requires a nonempty `productId: UUID` and an integer `quantity` from 1 to 2,147,483,647. A product can appear only once, even when duplicate lines specify different quantities. All stock comes from the same store. |
 | `ProvisionUserRequest` | `identityIssuer: string(1–512)`, `identitySubject: string(1–255)`, optional `memberships: InitialMembership[]` defaulting to empty, at most 100. Each `InitialMembership` has `storeId: UUID`, `role: StoreRole`. Accept configured issuers only. Preserve the verified subject's case. |
 | `UpsertMembershipRequest` | `role: StoreRole`. `StoreRole` is `viewer`, `associate`, or `manager`. |
+| `OrderSummaryRequest` | `storeIds` contains 1–100 distinct, nonempty UUIDs. Both `from` and `to` are required UTC timestamps in ascending order. |
+
+The product create and edit endpoints reject JSON numbers that would silently round or underflow during decimal conversion. Equivalent whole-cent values such as `1.2300` and `12300e-4` are accepted. Fractional cents, including `1e-100`, are rejected. The server never rounds submitted prices to a payable amount.
 
 Send the store and product quantities in the JSON body and the idempotency key in the `Idempotency-Key` header. Extra fields at either level return `400 validation-failed`, including client-supplied prices, currency, totals, status, and per-line store IDs. A missing or malformed key returns `400 invalid-idempotency-key` with an `idempotencyKey` field error.
 
@@ -321,7 +330,9 @@ Simultaneous requests under the same scope wait on the PostgreSQL unique index w
 
 ## ProblemDetails and status codes
 
-Application errors use [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html). The body includes `type` (stable URI reference `/api/v1/problems/{code}`), `title` (stable summary), `status` (HTTP status), `detail` (safe human-readable text), `instance` (unique occurrence URI `urn:uuid:{correlationId}`), `code`, and `correlationId`. The URI reference names a problem type and does not require a new controller. When present, `errors` is an object mapping request field paths such as `items[1].quantity` or `query.limit` to arrays of short validation messages. Clients branch on `code` or `type` and use `detail` for display. Exclude raw credentials, internal exceptions, database identifiers, and data from inaccessible stores. Intermediary-generated transport errors may lack this envelope.
+Application errors use [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html). The body includes `type` (stable URI reference `/api/v1/problems/{code}`), `title` (stable summary), `status` (HTTP status), `detail` (safe human-readable text), `instance` (unique occurrence URI `urn:uuid:{correlationId}`), `code`, and `correlationId`. The URI reference names a problem type and does not require a new controller. Clients branch on `code` or `type` and use `detail` for display. Exclude raw credentials, internal exceptions, database identifiers, and data from inaccessible stores. Intermediary-generated transport errors may lack this envelope.
+
+API-generated `400` responses include a nonempty `errors` object mapping fields such as `items[1].quantity`, `limit`, `cursor` or `idempotencyKey` to arrays of safe messages. Display `body`, `query` and `request` errors at form level when a specific field cannot be identified safely. The API returns `application/problem+json` with `Cache-Control: no-store` and the same correlation UUID in the body and response header. See the [request validation audit](api-integration-matrix.md#request-validation-audit).
 
 | Status | Code or behavior |
 | --- | --- |

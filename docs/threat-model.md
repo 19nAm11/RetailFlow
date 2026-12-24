@@ -1,5 +1,7 @@
 # RetailFlow v1.0 threat model
 
+See the [implementation security review](security-review.md) for evidence against TH-01 through TH-11, ranked remediation tasks and open deployment checks.
+
 This is a design review of the planned web UI, ASP.NET Core API, PostgreSQL database, RabbitMQ broker, .NET Worker, and Azure Container Apps deployment. The [requirements](requirements.md), [user stories](user-stories.md), [business rules](business-rules.md), and [non-functional criteria](non-functional-requirements.md) define the expected behavior. The [OIDC setup](oidc-authentication.md) defines provider and session choices. The tests below are proposed release checks.
 
 ## Assets and actors
@@ -57,8 +59,8 @@ Use seeded fixtures and test credentials in local or staging environments. Run A
 | --- | --- | --- |
 | ST-01 | Authentication and privileged account protection | Integration tests deny missing, invalid, expired, or revoked credentials on protected operations. Unknown accounts and wrong passwords receive equivalent failure responses. A bounded login-rate test reaches the configured limit and is throttled. An Admin sign-in in deployed staging requires MFA. |
 | ST-02 | Browser session protection and safe rendering | Playwright confirms a normal authenticated write succeeds. Under cookie authentication, a cross-origin state-changing request without an antiforgery token is rejected and no state changes. Under bearer authentication, invalid issuer, audience, signature, and expiry are rejected. Text fixtures render as text, and unapproved origins cannot read protected responses. |
-| ST-03 | Role and store isolation | For each protected route and method, exercise an allowed role/store and a denied role or store. Use two stores to verify direct and nested IDs, filters, list counts, order mutations, and replay after access revocation. Denials return `401` or `403` as defined by SEC-01 and disclose zero out-of-scope records or aggregates. Compare database state before and after denied writes. |
-| ST-04 | Access administration and audit | Verify that only Admin can grant or revoke access, and the next protected request reflects the change. Verify attempted unauthorized grants preserve prior assignments and successful changes produce the required audit record. |
+| ST-03 | Role and store isolation | For each protected route and method, exercise an allowed role/store and a denied role or store. Use two stores to verify direct and nested IDs, filters, list counts, order mutations, and replay after access revocation. Missing or invalid credentials return `401`. Insufficient privileges or inaccessible explicit store scopes return `403`. Invisible order IDs, events and terminal actions return the same `404` as missing orders. A child outside an authorized parent also returns `404`. Disclose no foreign records or aggregates. Compare database state before and after denied writes. |
+| ST-04 | Access administration and audit | Verify that only an MFA-authorized Admin can grant or revoke access. Reject membership PUT targeting the actor. Check the next protected request reflects a change. Verify attempted unauthorized grants preserve prior assignments and successful changes produce the required audit record. |
 | ST-05 | Inventory input and mutation integrity | Integration tests reject unknown mutation fields, invalid quantities, and unauthorized adjustments. Run correction and reservation concurrently with real PostgreSQL. Assert non-negative availability, consistent reservations, and atomic balance, order, audit, and event writes. Successful corrections include reason and actor in history. |
 | ST-06 | Replay and terminal action safety | Ten concurrent equivalent creates for the same actor, store, and key yield one order, one reservation set, and one event. A changed cart returns `409`. Competing terminal actions and repeated deliveries leave at most one durable effect for the relevant order or event. |
 | ST-07 | Bounded resource use | Requests over the configured size, line, page, or rate limits receive a documented client error without committing rejected mutations. Under bounded reservation pressure, verify expired orders release stock and operators can see pending-order and throttling signals. |
@@ -70,6 +72,8 @@ Use seeded fixtures and test credentials in local or staging environments. Run A
 ## Open decisions and residual risk
 
 Record the cloud network layout, the initial rate and size limits, and the telemetry retention period before applying their release checks. An authorized manager can report an incorrect physical count, and an authorized Staff account can temporarily tie up stock with legitimate-looking orders. Audit review, reconciliation, expiry, and monitoring limit or reveal these cases.
+
+The [23 December 2026 security regression review](security-review.md) maps current evidence to every threat and security test. TH-04 has confirmed local access-administration checks. TH-09 has confirmed local runtime privilege and network checks with unresolved deployment controls and development image advisories. The inherent severity ratings and release-blocking criteria remain applicable.
 
 ## References
 

@@ -212,7 +212,7 @@ Use the [security test catalog](threat-model.md) with the evidence and proposed 
 | TH-04 | ST-04, ST-01, ST-03 | Membership and provisioning tests plus G05. Deny unprivileged grants, verify the prior assignment survives and trace authorized changes to the responsible Admin. |
 | TH-05 | ST-05 | Inventory adjustment, HTTP limits and G03. Reject submitted server-owned fields and invalid units. Compare movement reasons and actors with committed deltas. |
 | TH-06 | ST-06 | Ten concurrent retries with one key and terminal race cases plus G04. Exactly one business effect per intended command. |
-| TH-07 | ST-07, ST-01 | Bound body, page and cart sizes. Exercise configured limits and unique-key reservation pressure in isolation. Observe throttling and eventual release. The onboarding limiter is per subject per API process. General mutation and provider rate-limit evidence is missing. |
+| TH-07 | ST-07, ST-01 | Bound body, page and cart sizes. [Request limit tests](api-request-limits.md#regression-evidence) cover caller isolation, concurrent new keys and two hosts. Check pending stock release, shared ingress enforcement and provider login throttling separately. |
 | TH-08 | ST-08 | Messaging cases and G07/G11. Test broker role restrictions and verify invalid, duplicate or unsupported deliveries cannot cause business changes. |
 | TH-09 | ST-09 | SEC-02 and DEP-02. Review runtime, migration and CI privileges, secret scanning and private ingress against the deployed configuration. |
 | TH-10 | ST-10 | OBS-01 and G11. Require zero synthetic credential canaries in collected API, provider, proxy and Worker logs or traces while maintaining order correlation. |

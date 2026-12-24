@@ -1,6 +1,8 @@
 # Local configuration
 
-For a complete browser sign-in with the local development identity provider, follow the [local sign-in quickstart](local-sign-in.md).
+See [API request limits](api-request-limits.md) for per-instance defaults, `RateLimits__*` overrides and proxy considerations.
+
+For a complete browser sign-in with the local development identity provider, follow the [local sign-in quickstart](local-sign-in.md). See [secret management](secret-management.md) for private local storage, cloud references, rotation and response.
 
 The API validates database, authentication, and operational options before serving requests. The Worker validates database, messaging, and operational options before starting. These checks validate configuration values. They do not contact PostgreSQL, RabbitMQ, or an identity provider. The [OIDC setup](oidc-authentication.md#environment-settings) gives the HTTPS issuer and audience for local Keycloak and the hosted demo.
 
@@ -8,6 +10,7 @@ Use the [local PostgreSQL guide](local-postgresql.md) to start the database and 
 
 | JSON and User Secrets key | Environment variable | Required by | Value |
 | --- | --- | --- | --- |
+| `Cors:AllowedOrigins:0` | `Cors__AllowedOrigins__0` | API, optional | Exact HTTPS origin for a separate browser client. Same-origin hosting needs no grant. [Environment defaults and TLS](http-security.md) |
 | `Database:ConnectionString` | `Database__ConnectionString` | API and Worker | PostgreSQL key/value connection string containing `Host` and `Database`. An explicit `Port` must be between `1` and `65535`. Use credentials appropriate to each host. |
 | `Authentication:Authority` | `Authentication__Authority` | API | Absolute HTTPS issuer URL without embedded credentials, a query, or a fragment. |
 | `Authentication:Audience` | `Authentication__Audience` | API | Nonblank API audience configured by the identity provider. |
@@ -27,7 +30,7 @@ Use the [local PostgreSQL guide](local-postgresql.md) to start the database and 
 
 ## Development with PowerShell and User Secrets
 
-Both host projects already have separate `UserSecretsId` values. Run these commands from the repository root. Enter actual values at the prompts. `-MaskInput` keeps credentials out of the visible terminal input, and the pipeline sends them to the CLI through standard input. User Secrets are stored outside the repository in a local, unencrypted file intended for development. [Microsoft User Secrets documentation](https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets?view=aspnetcore-10.0)
+Use distinct restricted database logins for API and Worker and keep the migration and topology credentials in the operator's private store. Follow [infrastructure provisioning](infrastructure-access.md). Both host projects already have separate `UserSecretsId` values. Run these commands from the repository root. Enter actual values at the prompts. `-MaskInput` keeps credentials out of the visible terminal input, and the pipeline sends them to the CLI through standard input. User Secrets are stored outside the repository in a local, unencrypted file intended for development. [Microsoft User Secrets documentation](https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets?view=aspnetcore-10.0)
 
 ```powershell
 $api = 'src/RetailFlow.Api/RetailFlow.Api.csproj'
@@ -93,4 +96,4 @@ Rerunning the seed with the same identities preserves existing roles, revocation
 
 Use [.env.example](../.env.example) as the key reference when configuring your shell, a container environment, or deployment secret references. The .NET hosts read process environment variables. A `.env` file alone does not populate them. Environment variables override appsettings and Development User Secrets. Remove an empty environment override if you intend to rely on User Secrets. [Microsoft configuration documentation](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/configuration/?view=aspnetcore-10.0)
 
-Keep real credentials in User Secrets, an ignored local file used by your launcher, or a deployment secret store. The checked-in appsettings contain only empty values for required settings. Startup errors identify the invalid key and rule. An unset operational setting uses its default, and an empty or nonnumeric override fails validation.
+Keep real credentials in User Secrets, an ignored local file used by your launcher, or a deployment secret store. The checked-in appsettings contain only empty values for required settings. Host failures emit a safe failure category. Check the configuration names and rules above privately. Disable `Include Error Detail`, `Log Parameters` and `Persist Security Info` in PostgreSQL connection strings. See [operational logging](operational-logging.md). An unset operational setting uses its default, and an empty or nonnumeric override fails validation.

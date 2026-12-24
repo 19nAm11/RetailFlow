@@ -14,6 +14,24 @@
 
 When changing a route, update the operation list and supply live success and rejection cases. Exact response fields deliberately flag additions for review. These are in-process HTTP samples. They do not establish full schema compatibility with every client or test reverse-proxy behavior.
 
+## Request validation audit
+
+The [route inventory](../tests/RetailFlow.IntegrationTests/ApiSurface.cs) contains ten JSON operations, fourteen filtered GETs, sixteen other protected operations and four health routes. [Shared HTTP conventions](../src/RetailFlow.Api/Http/ApiHttpDefaults.cs) enforce the 64 KiB body cap, strict JSON, duplicate parameter rejection and bodyless routes. Protected handlers without declared query inputs reject unexpected options after authorization. Filtered handlers validate their own allowlists. Malformed path IDs keep their routing behavior. A valid but inaccessible scope still goes through authorization.
+
+The stock detail, order detail, history and closure routes marked `IgnoredStoreHint` tolerate a single valid `storeId` hint for compatibility. [Store access tests](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.cs) check the stock returned belongs to the authorized route store. [Order isolation tests](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.OrderStoreIsolation.cs) require the same hidden-order response and unchanged stock even when a hint names an accessible store.
+
+| Input group | Server checks | Regression evidence |
+| --- | --- | --- |
+| Provision and update membership | Configured issuer, bounded subject, up to 100 distinct store grants, required IDs and supported role. Onboarding has no client-supplied profile or role body. | [Provisioning](../tests/RetailFlow.IntegrationTests/UserProvisioningTests.cs) |
+| Store create and patch | Required code, name, city and country on create. Canonical code and bounded text. PATCH needs an editable field and distinguishes absent values from nullable region. | [Store lifecycle](../tests/RetailFlow.IntegrationTests/StoreLifecycleTests.cs) |
+| Product create and patch | Required SKU, name and exact decimal price on create. Whole cents and range checked after lossless binding. Nullable description can be cleared. | [Product API](../tests/RetailFlow.IntegrationTests/ProductApiTests.cs) |
+| Adjust stock and set reorder threshold | Required store, product and adjustment fields, signed nonzero correction or positive receipt, kind-specific reason limits, nonnegative threshold and 32-bit bounds | [Inventory errors](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.InventoryErrors.cs) |
+| Create order and summarize orders | One 1–128 character idempotency key for creation, 1–50 unique lines with positive units. Summary needs 1–100 distinct stores and an ordered UTC window. | [Order HTTP contract](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.OrderHttpContract.cs) |
+| Nine cursor collections | Users, stores, products, store catalog, stock, movements, low stock, replenishment and orders check page size, filters and bound cursor. Order and movement filters use the same UTC parser. | [Pagination matrix](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.SuccessContracts.cs) |
+| Five analytics GETs | Distinct store IDs for operations, sales, top products and daily charts. Sales windows use timestamps, top products adds a bounded limit, and daily dates must span 1–366 days. | [Request boundary cases](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.RequestValidation.cs) |
+
+The [JSON matrix](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.ErrorContracts.cs) sends missing bodies and omits or nulls each required field of a minimal valid payload on all ten JSON routes. PATCH fixtures contain one editable field. The tests compare persisted administration, inventory and order state before and after rejected requests. Additional cases cover nested values, oversized arrays, monetary underflow, timestamp precision, invalid dates, identifiers and query syntax. [Shared response assertions](../tests/RetailFlow.IntegrationTests/HttpContract.cs) require nonempty field errors for HTTP 400 alongside the standard Problem Details fields.
+
 ## Accounts, catalog and store scope
 
 The live route matrix exercises the real ASP.NET Core endpoints with signed fixture access tokens and PostgreSQL. In the role columns, **Store member** covers Manager, Associate, and Viewer accounts assigned to the requested store. **Account only** covers an unassigned account and a global Admin session without MFA or a store assignment.
@@ -40,7 +58,7 @@ The live route matrix exercises the real ASP.NET Core endpoints with signed fixt
 | `POST /admin/users` | `201` | `403` | `403` | Invalid issuer, missing store, duplicate identity races, atomic membership and audit writes |
 | `GET /admin/users/{userId}` | `200` | `403` | `403` | Provisioned user location, missing and malformed user IDs |
 | `GET /admin/users/{userId}/store-memberships/{storeId}` | `200` | `403` | `403` | Unknown and revoked grants, malformed and missing stores |
-| `PUT /admin/users/{userId}/store-memberships/{storeId}` | `201` or `200` | `403` | `403` | Invalid roles and properties, missing store, concurrent first grant, reactivation, effective permissions |
+| `PUT /admin/users/{userId}/store-memberships/{storeId}` | `201` or `200` for another account, `403` for self-assignment | `403` | `403` | Invalid roles and properties, missing store, concurrent first grant, reactivation, effective permissions |
 | `DELETE /admin/users/{userId}/store-memberships/{storeId}` | `204` | `403` | `403` | Missing user, repeat revoke, audit count and immediate effect on the same token |
 
 Every row also exercises anonymous `401`, unknown and disabled local accounts `403`, and the correlation ID on authorization errors. The store ownership tests distinguish `403` for an inaccessible parent from `404` for a child missing within an accessible parent. Token validation tests exercise signature, issuer, audience, expiry, and related claims. `OrderWrite` is also exercised through policy probes.

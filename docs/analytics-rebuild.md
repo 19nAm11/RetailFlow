@@ -6,7 +6,7 @@ Replay is useful for retrying a retained delivery. Version 1 envelopes omit pric
 
 ## Preview and apply
 
-Apply the `AddAnalyticsRebuild` migration using the normal migration process. The command runs separately from Worker services and connects only to PostgreSQL. Supply `Database__ConnectionString` from the maintenance secret store for the intended primary. `check` needs schema usage, database `TEMP`, and `SELECT` on `orders`, `order_items`, `inventory`, `stock_reservations`, `inventory_movements`, `outbox_events`, and `order_analytics`. For `apply`, additionally grant `INSERT`, `UPDATE`, and `DELETE` on `order_analytics`, and `INSERT` on `analytics_rebuild_runs`. Use a dedicated connection for each environment and verify the reported database and database login before applying.
+Apply the `AddAnalyticsRebuild` migration using the normal migration process. The command runs separately from Worker services and connects only to PostgreSQL. Use the `retailflow_rebuild` login from [infrastructure access](infrastructure-access.md#postgresql-role-matrix). Supply `Database__ConnectionString` from the maintenance secret store for the intended primary. `check` needs schema usage, database `TEMP`, and `SELECT` on `orders`, `order_items`, `inventory`, `stock_reservations`, `inventory_movements`, `outbox_events`, and `order_analytics`. For `apply`, additionally grant `INSERT`, `UPDATE`, and `DELETE` on `order_analytics`, and `INSERT` on `analytics_rebuild_runs`. Use a dedicated connection for each environment and verify the reported database and database login before applying.
 
 ```powershell
 dotnet build src/RetailFlow.Worker -c Release
@@ -33,6 +33,8 @@ dotnet $worker rebuild-analytics apply $database CHG-1042
 | `UnverifiedTerminalItems` and `MissingEventIds` | Diagnostic counts for terminal items without linked movement evidence and orders without retained event IDs. Older data can contribute to both counts. Review unexpected values against the database's history. |
 
 Exit `0` means the checks passed. On apply, `Applied: true` records a committed run, including a repeat run with zero differences. Exit `1` means a check failed or an operation was interrupted. Exit `2` indicates invalid command usage. A successful apply writes one append-only row to `retailflow.analytics_rebuild_runs` with the run ID, snapshot and completion times, operator, ticket, database login, snapshot identifier, and validation counts. Keep the command output and exit code in the change ticket for previews and unsuccessful attempts. Capture the run ID from the start log to look up uncertain commits.
+
+Capture the privileged stdout report separately from the routine stderr diagnostics. The report identifies the database and login. Limit access to authorized maintenance reviewers. [Report handling](operational-logging.md#audit-and-report-boundaries)
 
 ```sql
 SELECT run_id, snapshot_at, completed_at, operator_name, ticket, report

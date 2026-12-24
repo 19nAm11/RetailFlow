@@ -1,6 +1,6 @@
 # RabbitMQ outage recovery test
 
-Run this test from the repository root with Docker Desktop running Linux containers. The default test fixtures create a disposable PostgreSQL 19.0 database and a RabbitMQ 4.4.1 broker. The test stops and starts the RabbitMQ application inside the fixture with `rabbitmqctl stop_app` and `rabbitmqctl start_app`, preserving the broker data and endpoint. It uses a PostgreSQL-backed API test host with a synthetic store associate and the production Worker messaging components. [RabbitMQ control commands](https://www.rabbitmq.com/docs/man/rabbitmqctl.8)
+Run this test from the repository root with Docker Desktop running Linux containers. The default test fixtures create a disposable PostgreSQL 19.0 database and a RabbitMQ 4.4.2 broker. The test stops and starts the RabbitMQ application inside the fixture with `rabbitmqctl stop_app` and `rabbitmqctl start_app`, preserving the broker data and endpoint. It uses a PostgreSQL-backed API test host with a synthetic store associate and the production Worker messaging components. [RabbitMQ control commands](https://www.rabbitmq.com/docs/man/rabbitmqctl.8)
 
 ```powershell
 dotnet test tests/RetailFlow.IntegrationTests/RetailFlow.IntegrationTests.csproj -c Release `

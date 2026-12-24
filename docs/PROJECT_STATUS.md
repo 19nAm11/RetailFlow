@@ -1,5 +1,11 @@
 # RetailFlow project status
 
+## Checkpoint K · Security hardening (P150–P160)
+
+Checkpoint K hardens authentication and store scopes, request validation, browser HTTP policy, rate limits, logging privacy, secret scanning and infrastructure identities. The PostgreSQL development pin now uses a separate Alpine volume. The two Critical-rated Bookworm package findings were addressed in the selected image. The [security review](security-review.md) records the remaining module-version scanner match and production release gaps. Existing local databases follow the [logical migration procedure](local-postgresql.md#migrate-an-existing-bookworm-volume).
+
+Local verification on 24 December 2026 passed 1,004 tests across .NET, Vitest, Chromium, the isolated browser stack and Node guards, plus the coverage gates and disposable restore rehearsal. The [Checkpoint K pull request and checks](https://github.com/19nAm11/RetailFlow/pulls?q=is%3Apr+head%3Acodex%2Fcheckpoint-k-security-hardening) track publication of the exact candidate revision. Production security acceptance remains open.
+
 ## Checkpoint J · Automated testing and quality assurance
 
 **Published on GitHub.** [PR #4](https://github.com/19nAm11/RetailFlow/pull/4) merged at [`6498e84`](https://github.com/19nAm11/RetailFlow/commit/6498e843c732ca3328afb09370739ecd3ada46ae) on 23 December 2026 UTC after [all three checks passed](https://github.com/19nAm11/RetailFlow/actions/runs/51206606884). The hosted results matched the local suite. The [publication report](checkpoint-j-github-publication-report.md) records the source commits, remote tree verification and remaining release work.

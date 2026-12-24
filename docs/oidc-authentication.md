@@ -38,28 +38,29 @@ Mark business endpoints with `.RequireAuthorization()` specifying the appropriat
 
 For a reproducible local environment with the imported SPA client and a generated manager login, follow the [local sign-in quickstart](local-sign-in.md). The manual container and registration steps below are an alternative for a separately managed development realm. Both use the same loopback ports.
 
-Run the official Keycloak image on loopback with a trusted local TLS certificate. For Windows development, the .NET 10 dev certificate can be exported as a PFX. Mount it read-only and keep it outside the checkout. Once `docker info` succeeds, use this one-time PowerShell setup to create the `retailflow-keycloak` container. The named volume keeps the realm and test users between starts. [Keycloak Docker guide](https://www.keycloak.org/getting-started/getting-started-docker) · [Keycloak TLS options](https://www.keycloak.org/server/all-config) · [.NET dev certificates](https://learn.microsoft.com/dotnet/core/tools/dotnet-dev-certs)
+Run the official Keycloak image on loopback with a trusted local TLS certificate. For Windows development, the .NET 10 dev certificate can be exported as PEM files. Restrict the directory to your user before export. The key is unencrypted. Mount the dedicated directory read-only and keep it outside the checkout. Once `docker info` succeeds, use this one-time PowerShell setup to create the `retailflow-keycloak` container. The named volume keeps the realm and test users between starts. [Keycloak Docker guide](https://www.keycloak.org/getting-started/getting-started-docker) · [Keycloak TLS options](https://www.keycloak.org/server/all-config) · [.NET dev certificates](https://learn.microsoft.com/dotnet/core/tools/dotnet-dev-certs)
 
 ```powershell
 $keycloakTls = Join-Path $env:LOCALAPPDATA 'RetailFlow/keycloak-tls'
 New-Item -ItemType Directory -Force $keycloakTls | Out-Null
-$env:KC_HTTPS_KEY_STORE_PASSWORD = [Guid]::NewGuid().ToString('N')
 $env:KC_BOOTSTRAP_ADMIN_PASSWORD = Read-Host 'Unique local Keycloak bootstrap password' -MaskInput
 
 try {
-    dotnet dev-certs https --trust --export-path (Join-Path $keycloakTls 'localhost.pfx') --password $env:KC_HTTPS_KEY_STORE_PASSWORD
+    dotnet dev-certs https --trust --export-path (Join-Path $keycloakTls 'localhost.pem') --format PEM --no-password
     if ($LASTEXITCODE -ne 0) { throw 'Local TLS certificate setup failed.' }
 
-    docker run --detach --name retailflow-keycloak --publish 127.0.0.1:8443:8443 `
+    . ./scripts/compose-images.ps1
+    $image = (Get-RetailFlowImages).keycloak
+    docker run --detach --cap-drop ALL --security-opt no-new-privileges --name retailflow-keycloak --publish 127.0.0.1:8443:8443 `
         --env KC_BOOTSTRAP_ADMIN_USERNAME=retailflow-bootstrap --env KC_BOOTSTRAP_ADMIN_PASSWORD `
         --env KC_HOSTNAME=https://localhost:8443 --env KC_HTTP_ENABLED=false `
-        --env KC_HTTPS_KEY_STORE_FILE=/tls/localhost.pfx --env KC_HTTPS_KEY_STORE_TYPE=PKCS12 `
-        --env KC_HTTPS_KEY_STORE_PASSWORD --mount "type=bind,source=$keycloakTls,target=/tls,readonly" `
+        --env KC_HTTPS_CERTIFICATE_FILE=/tls/localhost.pem --env KC_HTTPS_CERTIFICATE_KEY_FILE=/tls/localhost.key `
+        --mount "type=bind,source=$keycloakTls,target=/tls,readonly" `
         --mount type=volume,source=retailflow-keycloak-dev,target=/opt/keycloak/data `
-        quay.io/keycloak/keycloak:26.8.2 start-dev
+        $image start-dev
     if ($LASTEXITCODE -ne 0) { throw 'Keycloak container creation failed.' }
 } finally {
-    Remove-Item Env:KC_BOOTSTRAP_ADMIN_PASSWORD,Env:KC_HTTPS_KEY_STORE_PASSWORD
+    Remove-Item Env:KC_BOOTSTRAP_ADMIN_PASSWORD
 }
 ```
 
