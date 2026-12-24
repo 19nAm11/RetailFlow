@@ -1,6 +1,19 @@
 # Local PostgreSQL
 
-Docker Compose runs `postgres:19.0-bookworm` and stores the cluster in the `postgres-data` named volume. It publishes TCP port `15432` on `127.0.0.1` by default. Run the commands below from the RetailFlow repository root in PowerShell 7.3 or newer with Docker Desktop running Linux containers. [PostgreSQL Docker image documentation](https://hub.docker.com/_/postgres)
+Docker Compose runs `postgres:19.0-alpine3.25` and stores the cluster in the `postgres-alpine-data` named volume. It publishes TCP port `15432` on `127.0.0.1` by default. Run the commands below from the RetailFlow repository root in PowerShell 7.3 or newer with Docker Desktop running Linux containers. **If you already have a `postgres-data` volume, migrate before starting the updated application.** The new volume is separate and will be empty on first start. [PostgreSQL Docker image documentation](https://hub.docker.com/_/postgres)
+
+## Migrate an existing Bookworm volume
+
+The old Debian/glibc image and Alpine/musl image both run PostgreSQL 19.0 and mount `/var/lib/postgresql`. They can differ in collation behavior despite identical locale names. Use logical backup and restore to rebuild indexes under the destination rules. Leave the original `<project>_postgres-data` volume in place for rollback. [PostgreSQL logical backup and restore](https://www.postgresql.org/docs/19/backup-dump.html)
+
+1. Stop all writers, including the Worker. Keep the old database available on loopback during export. Record the Compose project name, current container, mounted volume, database names, database owners, locales, ACLs, comments and extensions. The normal projects are `retailflow-local` and `retailflow-auth-local`. Keep the previous Compose configuration and Bookworm digest from the security review.
+2. As the source database operator, export roles with `pg_dumpall --roles-only` and every application database with `pg_dump --format=custom`. Run the matching PostgreSQL tools inside the source container. Verify each archive with `pg_restore --list`. Store the files in a private backup location outside Git and restrict access. The roles export contains password verifiers. Record source row counts and deterministic content checks for reconciliation.
+3. Rehearse the restore in a fresh Alpine Compose project. For the actual cutover use the intended project name and its fresh `postgres-alpine-data` volume. Initialize the restore target with a unique temporary bootstrap role absent from the source and database `postgres`. Supply the role and an independent password through environment overrides for this initialization. Ensure that the target is healthy and empty before restoring.
+4. Review the roles SQL and restore it with `psql -X -v ON_ERROR_STOP=1 --single-transaction -f <roles.sql>`. Precreate each application database with its original owner and the chosen destination locale using `CREATE DATABASE ... TEMPLATE template0`. Restore each archive with `pg_restore --exit-on-error --single-transaction -d <database> <archive>`, keeping ownership and object grants. Restore database-level settings, comments and ACLs separately because this procedure precreates the database. For RetailFlow’s restricted roles follow the [role setup and grant scripts](infrastructure-access.md#postgresql-role-matrix). This also keeps unrelated role privileges out of the application.
+5. Reconcile data and migrations, verify restored SCRAM logins and administrative denials, then review unique indexes, locale-sensitive sorting, extension configuration and API reads. Switch Compose back to its normal environment so it uses the restored application database and health-check account. Keep the temporary bootstrap credential private and disable its login after the original operator is verified. Resume service only after reconciliation. Protect or securely remove backup copies according to your retention policy.
+6. If validation fails before resuming writes, stop the new database and restore the saved Bookworm configuration against the original volume. If Alpine has accepted writes, reconcile those writes and plan a reverse logical transfer before reverting. Avoid `down -v` or volume pruning while either volume is needed.
+
+The repository rehearsal migrated and seeded a disposable Bookworm database, then restored it logically into a separate Alpine Compose volume. It reconciled all 18 RetailFlow tables, verified the restored API role password over TCP and confirmed denied schema creation and migration-history updates. No existing developer volume was mounted or changed.
 
 ## Start and inspect
 
@@ -40,13 +53,13 @@ psql -X -W -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 15432 -U retailflow -d retailflow 
 
 ## Configure the .NET API and Worker
 
-Both hosts bind `Database:ConnectionString` to `DatabaseOptions`. For an API or Worker running from VS Code on Windows, use the published loopback port.
+Both hosts bind `Database:ConnectionString` to `DatabaseOptions`. The Compose initialization account is reserved for database operators. Follow [infrastructure access provisioning](infrastructure-access.md#manual-or-hosted-provisioning) before starting the application. For an API or Worker running from VS Code on Windows, use its own restricted login on the published loopback port.
 
 ```text
-Host=127.0.0.1;Port=15432;Database=retailflow;Username=retailflow;Password=<your local PostgreSQL password>
+Host=127.0.0.1;Port=15432;Database=retailflow;Username=retailflow_api;Password=<API login password>
 ```
 
-For a .NET host running on the same Compose network, use `Host=postgres;Port=5432` with the same database and credentials. Store the connection string in each project's [local .NET User Secrets](local-configuration.md#development-with-powershell-and-user-secrets) or supply `Database__ConnectionString` to the .NET process environment. Startup validates the connection string format. The `psql` checks verify the server connection before persistence and migrations are introduced. [Npgsql connection string parameters](https://www.npgsql.org/doc/connection-string-parameters.html)
+Use `retailflow_worker` with its distinct password for the Worker. For a .NET host explicitly attached to `postgres-local`, use `Host=postgres;Port=5432` with its corresponding database and credentials. Store the connection string in each project's [local .NET User Secrets](local-configuration.md#development-with-powershell-and-user-secrets) or supply `Database__ConnectionString` to the .NET process environment. Startup validates the connection string format. The `psql` checks verify the server connection before persistence and migrations are introduced. [Npgsql connection string parameters](https://www.npgsql.org/doc/connection-string-parameters.html)
 
 ## Create and seed the disposable demo
 
@@ -89,6 +102,8 @@ Get-Content -LiteralPath scripts/seed-dev-data.sql -Raw | Invoke-RetailFlowDemoS
 ```
 
 The seed requires the named database, its marker, and a local PostgreSQL connection. The first run locks and checks the application tables for existing rows before inserting anything. A successful rerun preserves edits to the existing demo data. The synthetic identity issuer is `https://retailflow-demo.invalid`. These identity records support database exercises and use fictional subjects. For access records backed by your development identity provider, use the [separate access seed](local-configuration.md#seed-development-access-records).
+
+Before pointing an application process at the demo database, apply the [role and grant scripts](infrastructure-access.md#manual-or-hosted-provisioning) to the dedicated demo database and use restricted runtime credentials.
 
 The seed creates three stores, including a disabled store, three products, four inventory balances, and five users with role and membership examples. The two example orders are confirmed and cancelled. Both have linked reservation, movement, event, and idempotency records. Demo outbox rows represent simulated past publications and are already marked published, so they stay out of dispatch.
 
@@ -155,14 +170,14 @@ docker compose -p retailflow-local stop postgres
 This reset permanently deletes the local PostgreSQL volume and every database it contains. Use the [database-specific reset](#reset-the-disposable-demo-only) for the demo alone. Stop the API and Worker first. Back up any data you need. These commands target the PostgreSQL volume for the `retailflow-local` project.
 
 ```powershell
-docker volume inspect retailflow-local_postgres-data
+docker volume inspect retailflow-local_postgres-alpine-data
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the local PostgreSQL volume.' }
 if ((Read-Host 'Type RESET to delete the local PostgreSQL volume') -ceq 'RESET') {
     docker compose -p retailflow-local stop postgres
     if ($LASTEXITCODE -ne 0) { throw 'Could not stop PostgreSQL.' }
     docker compose -p retailflow-local rm -f postgres
     if ($LASTEXITCODE -ne 0) { throw 'Could not remove the PostgreSQL container.' }
-    docker volume rm retailflow-local_postgres-data
+    docker volume rm retailflow-local_postgres-alpine-data
     if ($LASTEXITCODE -ne 0) { throw 'Could not remove the local PostgreSQL volume.' }
     docker compose -p retailflow-local up --detach --wait --wait-timeout 90 postgres
 }

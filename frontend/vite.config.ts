@@ -5,6 +5,11 @@ import react from '@vitejs/plugin-react';
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { readApiBaseUrl } from './src/shared/config/environment.ts';
+import {
+  connectionPolicy,
+  devApiTarget,
+  publicEnvironment,
+} from './src/shared/config/browserSecurity.ts';
 import { isPage } from './src/shared/auth/paths.ts';
 import type { Connect, Plugin } from 'vite';
 import { indexedPaths, pageMetadata } from './src/app/public/metadata.ts';
@@ -27,7 +32,7 @@ function siteOrigin(value?: string) {
 
 // Use only fixed route metadata. Never copy request paths, search strings or
 // callback parameters into the document head.
-function pageStatus(sample: boolean, origin: string): Plugin {
+function pageStatus(sample: boolean, origin: string, issuer?: string): Plugin {
   function render(html: string, path: string, missing: boolean) {
     const meta = pageMetadata(path, missing);
     const tags = [
@@ -79,6 +84,13 @@ function pageStatus(sample: boolean, origin: string): Plugin {
           res.writeHead(missing ? 404 : 200, {
             'Content-Type': 'text/html; charset=utf-8',
             'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer',
+            'X-Frame-Options': 'DENY',
+            'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+            'Content-Security-Policy':
+              "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'" +
+              (devHtml ? '' : "; script-src 'self'"),
           });
           res.end(html);
         })
@@ -109,7 +121,11 @@ function pageStatus(sample: boolean, origin: string): Plugin {
       const index = bundle['index.html'];
       if (index?.type !== 'asset' || typeof index.source !== 'string')
         throw new Error('Missing SPA entry document.');
-      const html = index.source;
+      // The build knows the issuer origin. Keep the policy ahead of all resource tags.
+      const html = index.source.replace(
+        '<head>',
+        `<head>\n    <meta http-equiv="Content-Security-Policy" content="${connectionPolicy(issuer)}">`,
+      );
       for (const path of [...indexedPaths, '/app', '/404']) {
         const missing = path === '/404';
         const fileName = documentName(path, missing);
@@ -129,12 +145,7 @@ export default defineConfig(({ command, mode }) => {
       ? {}
       : mode.endsWith('e2e')
         ? process.env
-        : loadEnv(mode, root, [
-            'VITE_DEMO_MODE',
-            'VITE_PUBLIC_SITE_URL',
-            'VITE_API_BASE_URL',
-            'DEV_',
-          ]);
+        : loadEnv(mode, root, ['VITE_', 'DEV_']);
   const apiBase = readApiBaseUrl(env.VITE_API_BASE_URL);
 
   const certFile = env.DEV_TLS_CERT_FILE?.trim();
@@ -149,6 +160,8 @@ export default defineConfig(({ command, mode }) => {
 
   return {
     root,
+    envPrefix: [],
+    define: publicEnvironment(env),
     envDir: mode.endsWith('e2e') ? false : root,
     cacheDir: mode.endsWith('e2e') ? `node_modules/.vite-${mode}` : undefined,
     plugins: [
@@ -156,6 +169,7 @@ export default defineConfig(({ command, mode }) => {
       pageStatus(
         env.VITE_DEMO_MODE === 'true',
         siteOrigin(env.VITE_PUBLIC_SITE_URL),
+        env.VITE_OIDC_ISSUER,
       ),
     ],
     resolve: {
@@ -175,8 +189,7 @@ export default defineConfig(({ command, mode }) => {
         ? undefined
         : {
             [`^${apiBase}(?:[/?]|$)`]: {
-              target:
-                env.DEV_API_PROXY_TARGET?.trim() || 'http://127.0.0.1:5080',
+              target: devApiTarget(env.DEV_API_PROXY_TARGET),
               changeOrigin: true,
               rewrite: (path) => `/api/v1${path.slice(apiBase.length)}`,
             },

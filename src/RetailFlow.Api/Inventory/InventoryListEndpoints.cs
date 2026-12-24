@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
@@ -17,8 +16,6 @@ internal sealed class InventoryListCursor(IDataProtectionProvider provider)
 
 internal static class InventoryListEndpoints
 {
-    private const int DefaultPageSize = 25;
-    private const int MaxPageSize = 100;
     private static readonly string[] QueryParameters = ["sku", "search", "sort", "limit", "cursor"];
     private static readonly string[] LowStockQueryParameters = [.. QueryParameters, "storeId", "productId"];
 
@@ -29,7 +26,7 @@ internal static class InventoryListEndpoints
             .WithDescription($"""
                 Lists recorded balances, including inactive products. Use `sku` for an exact SKU or `search` for a case-insensitive
                 literal substring of a SKU or product name. Sort by `sku`, `-sku`, `name`, or `-name` (default `sku`).
-                Use `limit` from 1 to {MaxPageSize} (default {DefaultPageSize}) and repeat the same options with `nextCursor`.
+                Use `limit` from 1 to {QueryValues.MaxLimit} (default {QueryValues.DefaultLimit}) and repeat the same options with `nextCursor`.
                 """)
             .RequireAuthorization(AccessPolicies.StoreRead)
             .Produces<InventoryPage>().ProducesValidationProblem()
@@ -40,7 +37,7 @@ internal static class InventoryListEndpoints
             .WithDescription($"""
                 Requires `storeId`. Lists recorded balances where on-hand minus reserved units is at or below the reorder threshold.
                 A zero threshold matches zero available units. Optionally filter by `productId`, exact `sku`, or SKU/name `search`.
-                Sort by `sku`, `-sku`, `name`, or `-name` (default `sku`). Use `limit` from 1 to {MaxPageSize} (default {DefaultPageSize})
+                Sort by `sku`, `-sku`, `name`, or `-name` (default `sku`). Use `limit` from 1 to {QueryValues.MaxLimit} (default {QueryValues.DefaultLimit})
                 and repeat the same filters with `nextCursor`.
                 """)
             .RequireAuthorization(AccessPolicies.Authenticated)
@@ -74,7 +71,7 @@ internal static class InventoryListEndpoints
         CancellationToken cancellationToken, bool replenishment)
     {
         http.Response.Headers.CacheControl = "no-store";
-        if (!Guid.TryParse(storeId, out var store) || store == Guid.Empty)
+        if (!QueryValues.TryReadId(storeId, out var store))
         {
             return TypedResults.ValidationProblem(new Dictionary<string, string[]> { ["storeId"] = ["Supply a nonempty UUID."] });
         }
@@ -88,7 +85,7 @@ internal static class InventoryListEndpoints
         Guid? product = null;
         if (http.Request.Query.ContainsKey("productId"))
         {
-            if (Guid.TryParse(productId, out var id) && id != Guid.Empty)
+            if (QueryValues.TryReadId(productId, out var id))
             {
                 product = id;
             }
@@ -140,12 +137,7 @@ internal static class InventoryListEndpoints
             errors["sort"] = ["Use sku, -sku, name, or -name."];
         }
 
-        var limit = DefaultPageSize;
-        if (query.ContainsKey("limit") && (!int.TryParse(request.Limit, NumberStyles.None, CultureInfo.InvariantCulture, out limit) ||
-                limit is < 1 or > MaxPageSize))
-        {
-            errors["limit"] = [$"Use an integer between 1 and {MaxPageSize}."];
-        }
+        var limit = QueryValues.ReadLimit(query, request.Limit, errors);
 
         if (errors.Count > 0)
         {

@@ -225,7 +225,7 @@ public sealed partial class AccessPolicyTests
                 }
             }
 
-            foreach (var query in new[] { "limit=0", "limit=101", "limit=1&limit=2", "unsupported=true" })
+            foreach (var query in new[] { "limit=0", "limit=101", "limit=2147483648", "limit=1%00", "limit=1&limit=2", "unsupported=true" })
             {
                 await ErrorAsync(HttpMethod.Get, prefix + query, HttpStatusCode.BadRequest, "validation-failed");
             }

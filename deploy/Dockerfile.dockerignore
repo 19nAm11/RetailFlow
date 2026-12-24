@@ -1,0 +1,10 @@
+**
+!api/*.dll
+!api/*.deps.json
+!api/*.runtimeconfig.json
+!api/*.staticwebassets.endpoints.json
+!api/appsettings.json
+!worker/*.dll
+!worker/*.deps.json
+!worker/*.runtimeconfig.json
+!worker/appsettings.json

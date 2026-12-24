@@ -33,7 +33,7 @@ public static class PersistenceExtensions
     }
 
     public static DbContextOptionsBuilder UseRetailFlowPostgres(this DbContextOptionsBuilder options, string connectionString) =>
-        options.UseNpgsql(connectionString, postgres =>
+        options.EnableSensitiveDataLogging(false).EnableDetailedErrors(false).UseNpgsql(connectionString, postgres =>
         {
             postgres.MigrationsAssembly(typeof(RetailFlowDbContext).Assembly.GetName().Name);
             postgres.MigrationsHistoryTable("__ef_migrations_history", RetailFlowDbContext.Schema);

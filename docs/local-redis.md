@@ -1,6 +1,6 @@
 # Optional local Redis
 
-The Compose `redis` profile runs `redis:8.12.0-alpine` on a dedicated network and publishes `127.0.0.1:6379` by default. The instance is for local development and uses loopback access without a password. Snapshot and append-only persistence are disabled, and the data directory is in memory. [Redis Docker image](https://hub.docker.com/_/redis) · [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
+The Compose `redis` profile runs `redis:8.12.2-alpine` on a dedicated network and publishes `127.0.0.1:6379` by default. The instance is for local development and uses loopback access without a password. Snapshot and append-only persistence are disabled, and the data directory is in memory. [Redis Docker image](https://hub.docker.com/_/redis) · [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
 
 ## Start and check Redis
 

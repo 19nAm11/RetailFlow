@@ -5,18 +5,51 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace RetailFlow.IntegrationTests;
 
-public sealed class HealthAndOpenApiTests
+public sealed partial class HealthAndOpenApiTests
 {
+    [Theory]
+    [InlineData("RateLimits:OrderCreation", "0")]
+    [InlineData("RateLimits:Anonymous", "-1")]
+    [InlineData("RateLimits:Peer", "1000001")]
+    public void InvalidRateLimitsFailStartup(string setting, string value)
+    {
+        using var factory = new ProbeFactory(Environments.Production, "192.0.2.10");
+        using var invalid = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { [setting] = value })));
+        var error = Assert.Throws<OptionsValidationException>(() => invalid.CreateClient());
+        Assert.Contains("RateLimits", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PeerRateLimitIgnoresForwardedHeadersAndIsolatesHealthAliases()
+    {
+        using var factory = new ProbeFactory(Environments.Production, "192.0.2.10");
+        using var limited = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["RateLimits:Peer"] = "1", ["RateLimits:Probes"] = "1" })));
+        using var client = limited.CreateClient();
+        client.BaseAddress = HttpsApiFactory.Address;
+        var ct = CancellationToken.None;
+        using var first = await client.GetAsync("/api/v1/users/me", ct);
+        await HttpContract.ProblemAsync(first, HttpStatusCode.Unauthorized, ct);
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", "192.0.2.55");
+        using var rejected = await client.GetAsync("/api/v1/orders", ct);
+        await HttpContract.RateLimitedAsync(rejected, ct);
+        using var live = await client.GetAsync("/health/live", ct);
+        await HttpContract.SuccessAsync(live, HttpStatusCode.OK, ct);
+        using var alias = await client.GetAsync("/api/v1/health/live", ct);
+        await HttpContract.RateLimitedAsync(alias, ct);
+    }
+
     [Fact]
     public async Task EveryBusinessEndpointRequiresAnApplicationPolicyAndChallengesAnonymousRequests()
     {
@@ -76,6 +109,9 @@ public sealed class HealthAndOpenApiTests
         {
             var operation = operations[expected.Key];
             Assert.Equal(expected.JsonBody, operation.TryGetProperty("requestBody", out _));
+            var throttled = operation.GetProperty("responses").GetProperty("429");
+            Assert.True(throttled.GetProperty("headers").GetProperty("Retry-After").GetProperty("required").GetBoolean());
+            Assert.True(throttled.GetProperty("content").TryGetProperty("application/problem+json", out _));
             Assert.True(operation.GetProperty("responses").TryGetProperty(expected.Status.ToString(), out _),
                 $"{expected.Key} must document HTTP {expected.Status}.");
         }
@@ -323,8 +359,9 @@ public sealed class HealthAndOpenApiTests
     private static Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string code) =>
         HttpContract.ProblemAsync(response, status, CancellationToken.None, code);
 
-    private sealed class ProbeFactory(string environment, string peer, IHealthCheck? database = null, string? allowedNetwork = null)
-        : WebApplicationFactory<Program>
+    private sealed class ProbeFactory(string environment, string peer, IHealthCheck? database = null, string? allowedNetwork = null,
+        string? frontendOrigin = null)
+        : HttpsApiFactory
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -343,6 +380,10 @@ public sealed class HealthAndOpenApiTests
                     settings["Readiness:AllowedNetworks:0"] = allowedNetwork;
                 }
 
+                if (frontendOrigin is not null)
+                {
+                    settings["Cors:AllowedOrigins:0"] = frontendOrigin;
+                }
                 configuration.AddInMemoryCollection(settings);
             });
 

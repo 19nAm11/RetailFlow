@@ -4,7 +4,7 @@ Use this runbook to determine what survived an interruption before retrying work
 
 ## Isolation and reproduction
 
-**Never run these scenarios against production, shared services, customer data or a developer's working database.** Run on local Docker with .NET 10 from the repository root. The tests create random disposable databases on PostgreSQL 19.0 and disposable RabbitMQ 4.4.1 brokers. The process and socket tests require a container owned by the fixture. The child process accepts only loopback test endpoints. Use a local Docker daemon. Do not remove these checks to run against a remote environment.
+**Never run these scenarios against production, shared services, customer data or a developer's working database.** Run on local Docker with .NET 10 from the repository root. The tests create random disposable databases on PostgreSQL 19.0 and disposable RabbitMQ 4.4.2 brokers. The process and socket tests require a container owned by the fixture. The child process accepts only loopback test endpoints. Use a local Docker daemon. Do not remove these checks to run against a remote environment.
 
 ```powershell
 $ErrorActionPreference = 'Stop'

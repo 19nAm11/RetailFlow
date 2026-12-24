@@ -58,8 +58,8 @@ public sealed class StoreCreationTests(PostgreSqlTestDatabase database)
 
         var logged = Assert.Single(api.Logs);
         Assert.Equal(storeId, logged["StoreId"]);
-        Assert.Equal(store.Code, logged["StoreCode"]);
-        Assert.Equal(admin.Id, logged["ActorUserId"]);
+        Assert.DoesNotContain("StoreCode", logged.Keys);
+        Assert.DoesNotContain("ActorUserId", logged.Keys);
     });
 
     [Fact]

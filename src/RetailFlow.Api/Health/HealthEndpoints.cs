@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using RetailFlow.Api.Http;
 using RetailFlow.Infrastructure.Health;
 
 namespace RetailFlow.Api.Health;
@@ -30,6 +31,7 @@ internal static class HealthEndpoints
 
     private static void MapProbes(RouteGroupBuilder group)
     {
+        group.WithMetadata(RequestBudget.Probes);
         group.MapGet("/live", CheckLiveness).WithSummary("Check that the API process is responsive");
         group.MapGet("/ready", CheckReadinessAsync)
             .WithSummary("Check PostgreSQL readiness from the operations network")

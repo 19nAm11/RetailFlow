@@ -1,8 +1,12 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.OpenApi;
 using RetailFlow.Api.Authentication;
+using RetailFlow.Api.Http;
 using RetailFlow.Application.Catalog;
 using RetailFlow.Domain.Catalog;
 
@@ -19,8 +23,8 @@ internal static class ProductEndpoints
             .WithDescription($"""
                 Requires a RetailFlow Admin grant and MFA. Use `search` for a case-insensitive literal substring of a name or SKU
                 (1–{Product.MaxNameLength} characters after trimming). `isActive=true` or `isActive=false` filters by status.
-                `sort` accepts `sku`, `-sku`, `name`, or `-name`, and defaults to `sku`. `limit` accepts 1–{ProductListRequest.MaxPageSize},
-                with a default of {ProductListRequest.DefaultPageSize}. Repeat the same options with the returned `nextCursor` to read the next page.
+                `sort` accepts `sku`, `-sku`, `name`, or `-name`, and defaults to `sku`. `limit` accepts 1–{QueryValues.MaxLimit},
+                with a default of {QueryValues.DefaultLimit}. Repeat the same options with the returned `nextCursor` to read the next page.
                 """)
             .Produces<ProductPage>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden);
@@ -114,8 +118,7 @@ internal static class ProductEndpoints
         switch (result)
         {
             case CreateProductResult.Created(var product):
-                logger.LogInformation("Product {ProductId} with SKU {ProductSku} created by {ActorUserId}.",
-                    product.Id, product.Sku, ApplicationAuthorization.GetActorId(http));
+                logger.LogInformation((int)LogCode.ProductCreated, "Product {ProductId} created", product.Id);
                 return TypedResults.CreatedAtRoute(ProductResponse.From(product), GetProductRoute, new { productId = product.Id });
             case CreateProductResult.Invalid(var field, var message):
                 return TypedResults.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
@@ -153,8 +156,7 @@ internal static class ProductEndpoints
                 if (changed)
                 {
                     await cache.InvalidateAsync(product.Id);
-                    logger.LogInformation("Product {ProductId} updated by {ActorUserId}. Active: {IsActive}.",
-                        product.Id, ApplicationAuthorization.GetActorId(http), product.IsActive);
+                    logger.LogInformation((int)LogCode.ProductUpdated, "Product {ProductId} updated. Active {IsActive}", product.Id, product.IsActive);
                 }
 
                 return TypedResults.Ok(product);
@@ -171,7 +173,27 @@ internal static class ProductEndpoints
         }
     }
 
-    private sealed record CreateProductRequest(string Sku, string Name, decimal UnitPrice, string? Description = null, bool IsActive = true);
+    private sealed record CreateProductRequest(string Sku, string Name,
+        [property: JsonConverter(typeof(ExactPriceConverter))] decimal UnitPrice, string? Description = null, bool IsActive = true);
+
+    private sealed class ExactPriceConverter : JsonConverter<decimal>
+    {
+        public override decimal Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            // Decimal parsing can silently round a sub-cent value or underflow to zero.
+            // Compare JSON numbers by value so exact exponent forms and trailing zeros remain valid.
+            var number = JsonElement.ParseValue(ref reader);
+            if (number.ValueKind != JsonValueKind.Number || !number.TryGetDecimal(out var value) ||
+                !JsonElement.DeepEquals(number, JsonSerializer.SerializeToElement(value)))
+            {
+                throw new JsonException();
+            }
+            return value;
+        }
+
+        public override void Write(Utf8JsonWriter writer, decimal value, JsonSerializerOptions options) =>
+            writer.WriteNumberValue(value);
+    }
 
     private sealed class UpdateProductRequest
     {
@@ -188,6 +210,7 @@ internal static class ProductEndpoints
             }
         }
 
+        [JsonConverter(typeof(ExactPriceConverter))]
         public decimal UnitPrice
         {
             get;

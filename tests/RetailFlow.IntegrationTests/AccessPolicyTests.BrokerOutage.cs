@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Exceptions;
 using RetailFlow.Application.Orders;
@@ -30,6 +31,8 @@ public sealed partial class AccessPolicyTests
     {
         await using var broker = new RabbitMqTestBroker();
         await broker.StartAsync();
+        var apiLogs = new OperationalCapture();
+        var workerLogs = new OperationalCapture();
         await RunAsync(async (db, api, ct) =>
         {
             var stopwatch = Stopwatch.StartNew();
@@ -41,7 +44,7 @@ public sealed partial class AccessPolicyTests
                 RequestedConnectionTimeout = TimeSpan.FromSeconds(3)
             };
             await RabbitMqTopology.DeclareAsync(broker.ConnectionUri.AbsoluteUri, ct);
-            using var worker = CreateBrokerOutageWorker(db, broker.ConnectionUri);
+            using var worker = CreateBrokerOutageWorker(db, broker.ConnectionUri, workerLogs);
             await worker.StartAsync(ct);
             var restoreBroker = false;
             try
@@ -163,6 +166,18 @@ public sealed partial class AccessPolicyTests
                 Assert.Equal(new[] { OrderAnalyticsEventHandler.ConsumerName, ProcessedAuditEventHandler.ConsumerName },
                     receipts.Select(row => row.ConsumerName));
                 Assert.All(receipts, receipt => Assert.Equal(OrderReserved.EventType, receipt.EventType));
+                Assert.Contains(apiLogs.Records, row => row.GetProperty("Event").GetString() == "RequestCompleted" &&
+                    row.GetProperty("CorrelationId").GetGuid() == correlationId && row.GetProperty("StatusCode").GetInt32() == 201);
+                // Receipts can be committed slightly before BasicAckAsync returns.
+                await WaitForBrokerOutagePhaseAsync("correlated dispatch and acknowledgements",
+                    _ => Task.FromResult(workerLogs.Records.Where(row =>
+                        row.TryGetProperty("CorrelationId", out var correlation) && correlation.GetGuid() == correlationId &&
+                        row.TryGetProperty("EventId", out var id) && id.GetGuid() == message.EventId).ToArray()),
+                    rows => rows.Any(row => row.GetProperty("Event").GetString() == "Published") &&
+                        rows.Where(row => row.GetProperty("Event").GetString() == "AcknowledgementSent")
+                            .Select(row => row.GetProperty("Queue").GetString()).Distinct().Count() == 2, ct);
+                apiLogs.AssertAbsent(token, subject, idempotencyKey);
+                workerLogs.AssertAbsent(token, subject, idempotencyKey, broker.ConnectionUri.AbsoluteUri);
                 Assert.Equal((orderId, message.EventId, OrderStatus.Reserved, 0m),
                     (projection.OrderId, projection.LastEventId, projection.Status, projection.CompletedSalesAmount));
                 Assert.Equal((1u, 1u), (recovered.Audit, recovered.Analytics));
@@ -223,7 +238,10 @@ public sealed partial class AccessPolicyTests
             void Record<T>(string stage, T state) =>
                 output.WriteLine(JsonSerializer.Serialize(new { stage, observedAtUtc = DateTime.UtcNow, elapsedMs = stopwatch.ElapsedMilliseconds, state }));
         }, testTimeout: TimeSpan.FromSeconds(120), configureServices: services =>
-            services.Configure<KeyManagementOptions>(options => options.XmlRepository = new OutageTestKeyRepository()));
+        {
+            services.AddLogging(logging => logging.AddProvider(apiLogs));
+            services.Configure<KeyManagementOptions>(options => options.XmlRepository = new OutageTestKeyRepository());
+        });
     }
 
     private static object OutboxState(OutboxEvent row) => new
@@ -262,7 +280,7 @@ public sealed partial class AccessPolicyTests
         }
     }
 
-    private static IHost CreateBrokerOutageWorker(RetailFlowDbContext db, Uri broker)
+    private static IHost CreateBrokerOutageWorker(RetailFlowDbContext db, Uri broker, OperationalCapture? logs = null)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -272,6 +290,10 @@ public sealed partial class AccessPolicyTests
             ["Messaging:ConsumerPrefetch"] = "1"
         });
         builder.Services.AddRetailFlowWorkerOptions(builder.Configuration);
+        if (logs is not null)
+        {
+            builder.Logging.AddProvider(logs);
+        }
         MessagingMetrics.AddTo(builder.Services);
         builder.Services.AddRetailFlowPersistence();
         builder.Services.AddHostedService<RabbitMqTopologyStartup>();

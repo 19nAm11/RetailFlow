@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Data.Common;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -51,13 +52,13 @@ public sealed class MessagingMonitor(IServiceScopeFactory scopes, IOptions<Messa
             var snapshot = await scope.ServiceProvider.GetRequiredService<PostgresOutboxDispatch>().ReadBacklogAsync(probe.Token);
             metrics.Outbox = snapshot;
             ReportSampleAvailable("postgres", ref _outboxUnavailable);
-            logger.LogDebug("Outbox sample has {UnpublishedCount} unpublished, {QuarantinedCount} quarantined, oldest unpublished {OldestUnpublishedSeconds}s, oldest pending {OldestPendingSeconds}s",
+            logger.LogDebug((int)LogCode.OutboxSample, "Outbox sample has {UnpublishedCount} unpublished, {QuarantinedCount} quarantined, oldest unpublished {OldestUnpublishedSeconds}s, oldest pending {OldestPendingSeconds}s",
                 snapshot.Unpublished, snapshot.Quarantined, snapshot.OldestUnpublishedSeconds, snapshot.OldestPendingSeconds);
 
             var backlogged = MessagingMetrics.IsBacklogged(snapshot);
             if (_backlogged != backlogged)
             {
-                logger.Log(backlogged ? LogLevel.Warning : LogLevel.Information,
+                logger.Log(backlogged ? LogLevel.Warning : LogLevel.Information, (int)LogCode.BacklogChanged,
                     "Outbox backlog indicator changed to {BacklogActive}. Unpublished {UnpublishedCount}, quarantined {QuarantinedCount}, oldest unpublished {OldestUnpublishedSeconds}s, oldest pending {OldestPendingSeconds}s",
                     backlogged, snapshot.Unpublished, snapshot.Quarantined, snapshot.OldestUnpublishedSeconds, snapshot.OldestPendingSeconds);
                 _backlogged = backlogged;
@@ -66,7 +67,7 @@ public sealed class MessagingMonitor(IServiceScopeFactory scopes, IOptions<Messa
             var hasQuarantine = snapshot.Quarantined > 0;
             if (_quarantined != hasQuarantine)
             {
-                logger.Log(hasQuarantine ? LogLevel.Warning : LogLevel.Information, "Outbox quarantine count is {QuarantinedCount}", snapshot.Quarantined);
+                logger.Log(hasQuarantine ? LogLevel.Warning : LogLevel.Information, (int)LogCode.QuarantineChanged, "Outbox quarantine count is {QuarantinedCount}", snapshot.Quarantined);
                 _quarantined = hasQuarantine;
             }
         }
@@ -112,11 +113,11 @@ public sealed class MessagingMonitor(IServiceScopeFactory scopes, IOptions<Messa
 
     private void ReportDeadLetters(string queue, uint count, ref bool hadMessages)
     {
-        logger.LogDebug("Dead-letter sample for {Queue} has {DeadLetterReadyCount} ready messages", queue, count);
+        logger.LogDebug((int)LogCode.DeadLetterSample, "Dead-letter sample for {Queue} has {DeadLetterReadyCount} ready messages", queue, count);
         var hasMessages = count > 0;
         if (hadMessages != hasMessages)
         {
-            logger.Log(hasMessages ? LogLevel.Warning : LogLevel.Information, "Dead-letter queue {Queue} has {DeadLetterReadyCount} ready messages", queue, count);
+            logger.Log(hasMessages ? LogLevel.Warning : LogLevel.Information, (int)LogCode.DeadLetterCountChanged, "Dead-letter queue {Queue} has {DeadLetterReadyCount} ready messages", queue, count);
             hadMessages = hasMessages;
         }
     }
@@ -125,7 +126,7 @@ public sealed class MessagingMonitor(IServiceScopeFactory scopes, IOptions<Messa
     {
         if (wasUnavailable)
         {
-            logger.LogInformation("Messaging metrics sample recovered for {Source}", source);
+            logger.LogInformation((int)LogCode.SampleRecovered, "Messaging metrics sample recovered for {Source}", source);
             wasUnavailable = false;
         }
     }
@@ -134,7 +135,7 @@ public sealed class MessagingMonitor(IServiceScopeFactory scopes, IOptions<Messa
     {
         if (!wasUnavailable)
         {
-            logger.LogWarning("Messaging metrics sample unavailable for {Source}. Failure type {FailureType}", source, error.GetType().Name);
+            logger.LogWarning((int)LogCode.SampleFailed, "Messaging metrics sample unavailable for {Source}. Failure type {FailureType}", source, OperationalLogging.Classify(error));
             wasUnavailable = true;
         }
     }

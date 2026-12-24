@@ -12,7 +12,7 @@ public sealed partial class AccessPolicyTests
     [Fact]
     public Task InventoryReadPagesKeepConstantQueryCountsAndRecheckStoreMembership()
     {
-        var sql = new ListQuerySql(_ => true);
+        var sql = new SqlCapture(_ => true);
         return RunAsync(async (db, api, ct) =>
         {
             var fixture = await SeedInventoryAsync(db, ct);

@@ -3,11 +3,13 @@ using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Exceptions;
 using RetailFlow.Infrastructure.Configuration;
 using RetailFlow.Infrastructure.Messaging;
+using RetailFlow.Infrastructure.Observability;
 using RetailFlow.Worker;
 using Xunit;
 
@@ -284,20 +286,22 @@ public sealed class RabbitMqAuditConsumerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task BrokerCancellationReconnectsAndRestoresTheSubscription()
+    public async Task BrokerCancellationReconnectsAfterOperatorRestoresTheQueue()
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var ct = timeout.Token;
         await using var connection = await ConnectAsync(ct);
         await using var channel = await CreatePublisherAsync(connection, ct);
         await RabbitMqTopology.DeclareAsync(channel, ct);
+        var workerUri = await broker.CreateRestrictedAccountAsync("worker", ct);
+        var logs = new OperationalCapture();
         var received = new TaskCompletionSource<AuditDelivery>(TaskCreationOptions.RunContinuationsAsynchronously);
         var probe = new AcknowledgementProbe();
         using var host = CreateHost((message, _) =>
         {
             received.TrySetResult(message);
             return Task.FromResult(AuditDeliveryOutcome.Acknowledge);
-        }, probe);
+        }, probe, workerUri, logs);
         await host.StartAsync(ct);
         try
         {
@@ -306,6 +310,18 @@ public sealed class RabbitMqAuditConsumerTests : IAsyncLifetime
             Assert.Equal(0u, queue.MessageCount);
             // RabbitMQ does not support conditional deletion for quorum queues. This vhost is disposable.
             await channel.QueueDeleteAsync(RabbitMqTopology.AuditQueue, ifUnused: false, ifEmpty: false, cancellationToken: ct);
+            // Observe an unsuccessful runtime reconnect before the operator restores the topology.
+            while (!logs.Records.Any(record => record.GetProperty("Code").GetInt32() == (int)LogCode.ConsumerConnectionFailed))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
+            }
+            await using (var missing = await connection.CreateChannelAsync(cancellationToken: ct))
+            {
+                var denied = await Assert.ThrowsAnyAsync<OperationInterruptedException>(() =>
+                    missing.QueueDeclarePassiveAsync(RabbitMqTopology.AuditQueue, ct));
+                Assert.Equal<ushort?>(404, denied.ShutdownReason?.ReplyCode);
+            }
+            await RabbitMqTopology.DeclareAsync(channel, ct);
             await WaitForConsumerAsync(connection, ct);
             var id = Guid.NewGuid();
             await PublishAsync(channel, id, ct);
@@ -343,16 +359,20 @@ public sealed class RabbitMqAuditConsumerTests : IAsyncLifetime
     }
 
     private IHost CreateHost(Func<AuditDelivery, CancellationToken, Task<AuditDeliveryOutcome>>? handle = null,
-        AcknowledgementProbe? probe = null)
+        AcknowledgementProbe? probe = null, Uri? workerUri = null, OperationalCapture? logs = null)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Database:ConnectionString"] = "Host=localhost;Database=unused_test_database",
-            ["Messaging:ConnectionUri"] = broker.ConnectionUri.AbsoluteUri,
+            ["Messaging:ConnectionUri"] = (workerUri ?? broker.ConnectionUri).AbsoluteUri,
             ["Messaging:ConsumerPrefetch"] = "1"
         });
         builder.Services.AddRetailFlowWorkerOptions(builder.Configuration);
+        if (logs is not null)
+        {
+            builder.Logging.AddProvider(logs);
+        }
         MessagingMetrics.AddTo(builder.Services);
         if (handle is not null)
         {

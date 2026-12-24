@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using RetailFlow.Infrastructure.Persistence;
@@ -17,7 +18,7 @@ internal sealed class ApiExceptionHandler(IProblemDetailsService problems, ILogg
 
         if (status == StatusCodes.Status500InternalServerError)
         {
-            logger.LogError("Unhandled API exception of type {ExceptionType}", exception.GetType().FullName);
+            logger.LogError((int)LogCode.RequestFailed, "Unhandled API failure {FailureType}", OperationalLogging.Classify(exception));
         }
 
         context.Response.StatusCode = status;

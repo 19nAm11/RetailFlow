@@ -1,0 +1,7 @@
+**
+!nginx.conf
+!nginx-main.conf
+!dist/**
+dist/**/*.map
+dist/**/.env*
+dist/**/.git*

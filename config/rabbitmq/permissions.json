@@ -1,0 +1,12 @@
+{
+  "worker": {
+    "configure": "^$",
+    "write": "^retailflow\\.events$",
+    "read": "^retailflow\\.(audit\\.events|analytics\\.orders)(\\.dead-letter)?$"
+  },
+  "recovery": {
+    "configure": "^$",
+    "write": "^retailflow\\.replay\\.(audit|analytics)$",
+    "read": "^retailflow\\.(audit\\.events|analytics\\.orders)\\.dead-letter$"
+  }
+}

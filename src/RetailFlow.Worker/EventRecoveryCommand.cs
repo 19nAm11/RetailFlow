@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
@@ -47,8 +48,8 @@ internal static class EventRecoveryCommand
         catch (Exception error)
         {
             var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(EventRecoveryCommand).FullName!);
-            logger.LogError("Recovery command failed for {EventId} on {RecoveryTarget}. Failure {RecoveryFailure}",
-                eventId, target, error is EventRecoveryException known ? known.Message : error.GetType().Name);
+            logger.LogError((int)LogCode.RecoveryCommandFailed, "Recovery command failed for {EventId} on {RecoveryTarget}. Failure {FailureType}",
+                eventId, target.Value.ToString(), OperationalLogging.Classify(error));
             return 1;
         }
     }

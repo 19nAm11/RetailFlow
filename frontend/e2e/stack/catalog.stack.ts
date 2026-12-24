@@ -11,7 +11,11 @@ test('MFA admin creates a product and a manager receives its first delivery', as
   } = workspace;
   await signIn('admin', '/app/products');
   const sku = 'PLATE-03';
-  const name = 'Stoneware plate';
+  // Exercise untrusted persisted text through the real API, database and browser.
+  const name =
+    'Stoneware <img src=x data-rf-probe=product onerror="document.body.dataset.rfProbe=1">';
+  const reason =
+    'Opening delivery <img src=x data-rf-probe=reason onerror="document.body.dataset.rfProbe=1">';
   await page.getByRole('button', { name: 'Add product' }).click();
   const form = page.getByRole('dialog', { name: 'Add product' });
   await form.getByLabel('SKU').fill(sku);
@@ -26,6 +30,14 @@ test('MFA admin creates a product and a manager receives its first delivery', as
   await expect(page.getByRole('row').filter({ hasText: sku })).toContainText(
     '$17.95',
   );
+  await expect(
+    page
+      .getByRole('row')
+      .filter({ hasText: sku })
+      .getByText(name, { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('[data-rf-probe]')).toHaveCount(0);
+  await expect(page.locator('body')).not.toHaveAttribute('data-rf-probe', '1');
   await signOut(page);
 
   await signIn('manager', '/app/inventory');
@@ -41,7 +53,7 @@ test('MFA admin creates a product and a manager receives its first delivery', as
   ).toBeVisible();
   await dialog.getByLabel('Adjustment type').selectOption('receipt');
   await dialog.getByLabel('Quantity', { exact: true }).fill('15');
-  await dialog.getByLabel('Reason', { exact: true }).fill('Opening delivery');
+  await dialog.getByLabel('Reason', { exact: true }).fill(reason);
   const received = postResponse(page, '/inventory/adjustments');
   await dialog.getByRole('button', { name: 'Save adjustment' }).click();
   const receipt = await received;
@@ -52,7 +64,7 @@ test('MFA admin creates a product and a manager receives its first delivery', as
     kind: 'receipt',
     onHandDelta: 15,
     reservedDelta: 0,
-    reason: 'Opening delivery',
+    reason,
     before: { onHand: 0, reserved: 0, available: 0 },
     after: { onHand: 15, reserved: 0, available: 15 },
   });
@@ -98,7 +110,9 @@ test('MFA admin creates a product and a manager receives its first delivery', as
     'datetime',
     movement.occurredAt,
   );
-  await expect(rows.filter({ hasText: 'Opening delivery' })).toContainText(
-    '+15',
-  );
+  const receiptRow = rows.filter({ hasText: reason });
+  await expect(receiptRow).toContainText('+15');
+  await expect(receiptRow).toContainText(reason);
+  await expect(page.locator('[data-rf-probe]')).toHaveCount(0);
+  await expect(page.locator('body')).not.toHaveAttribute('data-rf-probe', '1');
 });

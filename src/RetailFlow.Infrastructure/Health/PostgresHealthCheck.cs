@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -21,7 +22,7 @@ public sealed class PostgresHealthCheck(IOptions<DatabaseOptions> database, ILog
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            logger.LogDebug("PostgreSQL readiness probe failed with {ExceptionType}", exception.GetType().Name);
+            logger.LogDebug((int)LogCode.ReadinessFailed, "PostgreSQL readiness probe failed with {FailureType}", OperationalLogging.Classify(exception));
             return HealthCheckResult.Unhealthy();
         }
     }

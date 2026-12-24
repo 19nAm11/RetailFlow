@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
@@ -83,12 +82,7 @@ internal static partial class InventoryEndpoints
             errors["sort"] = ["Use occurredAt or -occurredAt."];
         }
 
-        var limit = 25;
-        if (query.ContainsKey("limit") && (!int.TryParse(request.Limit, NumberStyles.None, CultureInfo.InvariantCulture, out limit) ||
-                limit is < 1 or > 100))
-        {
-            errors["limit"] = ["Use an integer between 1 and 100."];
-        }
+        var limit = QueryValues.ReadLimit(query, request.Limit, errors);
 
         if (errors.Count > 0)
         {
@@ -127,7 +121,7 @@ internal static partial class InventoryEndpoints
             return null;
         }
 
-        if (Guid.TryParse(value, out var id) && id != Guid.Empty)
+        if (QueryValues.TryReadId(value, out var id))
         {
             return id;
         }

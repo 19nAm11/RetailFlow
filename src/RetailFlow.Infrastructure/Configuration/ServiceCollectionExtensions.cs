@@ -3,6 +3,7 @@ using System.Globalization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace RetailFlow.Infrastructure.Configuration;
 
@@ -46,12 +47,19 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
+    public static IServiceCollection AddRetailFlowMaintenanceOptions(
+        this IServiceCollection services, IConfiguration configuration)
+    {
+        AddSharedOptions(services, configuration);
+        return services;
+    }
+
     private static void AddSharedOptions(IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<DatabaseOptions>()
             .Bind(configuration.GetSection(DatabaseOptions.SectionName))
             .Validate(options => IsValidConnectionString(options.ConnectionString),
-                "Database:ConnectionString must be a PostgreSQL connection string with Host and Database values and a valid Port if provided.")
+                "Database:ConnectionString requires Host, Database and a valid port. Disable Log Parameters, Include Error Detail and Persist Security Info.")
             .ValidateOnStart();
 
         services.AddOptions<RedisOptions>()
@@ -128,12 +136,14 @@ public static class ServiceCollectionExtensions
                 return false;
             }
 
-            return builder.TryGetValue("Host", out var host) &&
+            var settings = new NpgsqlConnectionStringBuilder(connectionString);
+            return !settings.LogParameters && !settings.IncludeErrorDetail && !settings.PersistSecurityInfo &&
+                builder.TryGetValue("Host", out var host) &&
                 !string.IsNullOrWhiteSpace(host?.ToString()) &&
                 builder.TryGetValue("Database", out var database) &&
                 !string.IsNullOrWhiteSpace(database?.ToString());
         }
-        catch (ArgumentException)
+        catch (Exception error) when (error is ArgumentException or FormatException or OverflowException)
         {
             return false;
         }

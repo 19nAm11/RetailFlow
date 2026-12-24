@@ -4,6 +4,8 @@ The [performance workflow](../.github/workflows/performance.yml) schedules `mixe
 
 Use the **mixed** profile for a repeatable local comparison of the four staff operations. The synthetic mix models an associate looking up products and stock, checking recent orders and occasionally reserving a cart. Production usage patterns are unknown. The **perf01** profile preserves the separate [release workload](non-functional-requirements.md#initial-workload-assumptions).
 
+The isolated k6 host sets peer, read and order-creation budgets to 100,000 per minute each because all virtual users share one peer and one subject. These runs measure capacity under that test configuration. A 429 still fails the operation. Use the [API limits tests](api-request-limits.md#regression-evidence) for enforcement. Historical runs predate these limits.
+
 Use [smoke, load, stress and soak](#virtual-user-profiles) to vary concurrent users. All profiles run against an isolated local API. The runner accepts a local Docker socket or named pipe and has no external service URL option.
 
 For SQL timings, read plans, lock samples and transaction durations, run `pwsh -NoProfile -File scripts/k6.ps1 -Profile mixed -DatabaseDiagnostics`. The optional `-PrepareStatements` switch tests Npgsql automatic preparation on the disposable API only. Compare like-for-like instrumented runs using the [PostgreSQL analysis and evidence](postgresql-load-analysis.md).
@@ -111,7 +113,7 @@ Each operation has an independent constant-arrival-rate scenario with one synchr
 
 ## Isolation, authentication and data
 
-The [runner](../scripts/k6.ps1) builds the Release integration host with locked dependencies. [Testcontainers](../tests/RetailFlow.IntegrationTests/IsolatedApiEnvironment.cs) starts PostgreSQL 19.0 and Keycloak 26.8.2 on random loopback ports, applies migrations and runs one Kestrel instance. The runner accepts no target URL, database connection or external token. A fresh confidential client uses client credentials over certificate-pinned HTTPS. The service account has only Associate memberships for the ten fictional stores. API JWT validation, store permissions and the real order transactions run normally. The host checks anonymous rejection and authenticated access before starting k6.
+The [runner](../scripts/k6.ps1) builds the Release integration host with locked dependencies. [Testcontainers](../tests/RetailFlow.IntegrationTests/IsolatedApiEnvironment.cs) starts PostgreSQL 19.0 and Keycloak 26.8.4 on random loopback ports, applies migrations and runs one Kestrel instance. The runner accepts no target URL, database connection or external token. A fresh confidential client uses client credentials over certificate-pinned HTTPS. The service account has only Associate memberships for the ten fictional stores. API JWT validation, store permissions and the real order transactions run normally. The host checks anonymous rejection and authenticated access before starting k6.
 
 The local child process receives one access token through its environment. All VUs share this store-scoped identity. The disposable realm issues a 20-minute token for ordinary runs. For soak, the token lifetime equals the chosen duration plus three minutes and the process deadline equals the duration plus two minutes. The client secret stays with the fixture. No login traffic is timed. Keep HTTP debug logging and environment dumps off. No development users, production data, Compose services or shared resets are needed.
 

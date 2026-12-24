@@ -18,7 +18,7 @@ public sealed partial class AccessPolicyTests
     [Fact]
     public Task OrderListCombinesFiltersAndLoadsOnlySummaryRows()
     {
-        var sql = new ListQuerySql(command => command.Contains("FROM retailflow.orders", StringComparison.Ordinal));
+        var sql = new SqlCapture(command => command.Contains("FROM retailflow.orders", StringComparison.Ordinal));
         return RunAsync(async (db, api, ct) =>
         {
             var fixture = await SeedOrderListAsync(db, ct);

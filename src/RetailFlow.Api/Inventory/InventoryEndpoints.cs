@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using RetailFlow.Api.Authentication;
+using RetailFlow.Api.Http;
 using RetailFlow.Application.Inventory;
 using RetailFlow.Domain.Inventory;
 
@@ -67,6 +68,7 @@ internal static partial class InventoryEndpoints
     }
 
     private static RouteHandlerBuilder MapStockDetail(WebApplication app, string pattern) => app.MapGet(pattern, GetStockAsync)
+        .WithMetadata(new IgnoredStoreHint())
         .WithSummary("Get stock for a store and product")
         .WithDescription("A known product without a recorded balance at this store returns zero quantities and a null updatedAt. An unknown product returns 404.")
         .RequireAuthorization(AccessPolicies.StoreRead)

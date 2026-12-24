@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using RetailFlow.Api.Http;
 using RetailFlow.Api.Orders;
 using RetailFlow.Application.Access;
 using RetailFlow.Domain.Catalog;
@@ -36,7 +38,8 @@ public sealed partial class AccessPolicyTests
             var writers = new InventoryWriteProbe("UPDATE retailflow.inventory", expectedAttempts: 2);
             var failure = await Record.ExceptionAsync(() => RunAsync(
                 (db, api, ct) => RunReservationTrialAsync(db, api, ct, stock, requestCount, runId, trial, writers),
-                writers, maxPoolSize: ReservationPoolSize, testTimeout: TimeSpan.FromMinutes(3)));
+                writers, maxPoolSize: ReservationPoolSize, testTimeout: TimeSpan.FromMinutes(3),
+                configureServices: services => services.Configure<ApiRateLimits>(limits => limits.OrderCreation = requestCount)));
             if (failure is not null)
             {
                 trial.FailureType = failure.GetType().Name;

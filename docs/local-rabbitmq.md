@@ -1,6 +1,6 @@
 # Local RabbitMQ
 
-The Compose `dev` profile runs `rabbitmq:4.4.1-management`. Both AMQP and the management UI are published on the host loopback address `127.0.0.1`. The `rabbitmq-data` volume and the stable hostname `retailflow-rabbitmq` keep broker state across container recreation. [RabbitMQ Docker image documentation](https://hub.docker.com/_/rabbitmq) · [Compose profiles](https://docs.docker.com/compose/how-tos/profiles/)
+The Compose `dev` profile runs `rabbitmq:4.4.2-management`. Both AMQP and the management UI are published on the host loopback address `127.0.0.1`. The `rabbitmq-data` volume and the stable hostname `retailflow-rabbitmq` keep broker state across container recreation. [RabbitMQ Docker image documentation](https://hub.docker.com/_/rabbitmq) · [Compose profiles](https://docs.docker.com/compose/how-tos/profiles/)
 
 ## Start the broker
 
@@ -35,13 +35,13 @@ Open the local management UI and sign in with the development account. Check tha
 
 ## Configure the .NET Worker
 
-Store the URI under `Messaging:ConnectionUri` in the Worker's local .NET User Secrets, or supply it through `Messaging__ConnectionUri`. [Local secrets setup](local-configuration.md#development-with-powershell-and-user-secrets)
+Provision the topology and a separate `retailflow_worker` account using the [broker access procedure](infrastructure-access.md#rabbitmq). The standard local sign-in setup does this automatically. Store the restricted URI under `Messaging:ConnectionUri` in the Worker's local .NET User Secrets, or supply it through `Messaging__ConnectionUri`. [Local secrets setup](local-configuration.md#development-with-powershell-and-user-secrets)
 
 ```text
-amqp://retailflow_dev:<encoded-password>@127.0.0.1:5672/retailflow
+amqp://retailflow_worker:<encoded-password>@127.0.0.1:5672/retailflow
 ```
 
-Percent-encode the username, password, and virtual host individually when they contain reserved URI characters. A Worker running on the same Compose network uses `rabbitmq:5672` in the URI. The management port serves the browser UI. [RabbitMQ AMQP URI specification](https://www.rabbitmq.com/docs/uri-spec)
+Percent-encode the username, password, and virtual host individually when they contain reserved URI characters. A Worker explicitly attached to `broker-local` uses `rabbitmq:5672` in the URI. The management port serves the browser UI. [RabbitMQ AMQP URI specification](https://www.rabbitmq.com/docs/uri-spec)
 
 ## Event topology
 
@@ -60,7 +60,7 @@ Use the event type for routing and the payload schema version for decoding. Othe
 
 ## Verify the Worker topology
 
-With the broker running and the Worker's configuration set, start the Worker. Look for `Verified RabbitMQ topology for retailflow.events and retailflow.audit.events`. The message follows successful AMQP declarations and bindings. A failed check logs the failure type and any AMQP reply code, then retries after 15 seconds. PostgreSQL order processing and the expiry worker can keep running while broker verification retries.
+With the broker running and the Worker's configuration set, start the Worker. Look for `Verified RabbitMQ topology for retailflow.events and retailflow.audit.events`. The message follows successful passive checks of the existing event exchange and four queues. Provision and verify bindings separately using the topology operator. A failed check logs the failure type and any AMQP reply code, then retries after 15 seconds. PostgreSQL order processing and the expiry worker can keep running while broker verification retries.
 
 ```powershell
 dotnet run --project src/RetailFlow.Worker/RetailFlow.Worker.csproj
@@ -74,14 +74,14 @@ docker compose -p retailflow-local --profile dev exec -T rabbitmq rabbitmqctl li
 docker compose -p retailflow-local --profile dev exec -T rabbitmq rabbitmqctl list_bindings -p retailflow source_name destination_name routing_key
 ```
 
-Repeated or concurrent declarations of the same definitions preserve queued messages. RabbitMQ rejects incompatible existing definitions with `406 PRECONDITION_FAILED`. Treat a change to exchange type, queue type, or hard-coded queue arguments as a topology migration. Inspect and drain old queues as appropriate before moving traffic. The configured Worker identity needs configure access on these objects and read/write access for their bindings and dead-letter routing. Scope publisher and consumer identities to their own operations when deploying those components. [RabbitMQ access checks](https://www.rabbitmq.com/docs/access-control)
+Repeated or concurrent declarations of the same definitions preserve queued messages. RabbitMQ rejects incompatible existing definitions with `406 PRECONDITION_FAILED`. Treat a change to exchange type, queue type, or hard-coded queue arguments as a topology migration. Inspect and drain old queues as appropriate before moving traffic. The topology operator needs configure and binding access. The runtime Worker has only its publishing, consumption and monitoring permissions. See [broker privilege boundaries](infrastructure-access.md#rabbitmq). [RabbitMQ access checks](https://www.rabbitmq.com/docs/access-control)
 
 ## Delivery guarantees and limits
 
 - The Worker sends persistent messages with publisher confirms and `mandatory` routing. A mandatory return identifies an unroutable publish even when RabbitMQ also confirms it. The Worker sets `published_at` only after a confirmed, routed publish. [RabbitMQ confirms](https://www.rabbitmq.com/docs/confirms)
 - Consumers should manually acknowledge only after committing their work and deduplicate by consumer identity and event ID. A connection loss, a lost confirmation, or a failure before acknowledgment can cause duplicate deliveries. Concurrent consumers and redelivery can change the order in which work is observed. [RabbitMQ reliability](https://www.rabbitmq.com/docs/reliability)
 - The audit quorum queue uses `at-least-once` dead lettering with `reject-publish` overflow. With the required broker feature enabled, it retains dead-lettered deliveries until their target confirms them. Dead-letter retries can produce duplicates, and an unavailable target can leave a backlog on the source. Publish with persistent delivery mode so copies on the durable dead-letter queue keep that mode. A single-node local broker has no replica redundancy. [Quorum queue dead lettering](https://www.rabbitmq.com/docs/quorum-queues#dead-lettering)
-- The Worker declares and verifies the topology at startup and redeclares it when opening a publishing channel. The RabbitMQ message ID and correlation ID match the JSON envelope. The routing test sends probe messages and observes both the primary and dead-letter routes.
+- The Worker verifies existing resources passively at startup and on new publishing or consuming channels. An operator provisions declarations and bindings separately. The RabbitMQ message ID and correlation ID match the JSON envelope. The routing test sends probe messages and observes both the primary and dead-letter routes.
 
 ## Run the outbox publisher locally
 
@@ -142,7 +142,7 @@ The [broker outage recovery test](broker-outage-test.md) verifies that an HTTP o
 
 The [Worker crash fault matrix](worker-crash-fault-matrix.md) covers interrupted publication and consumer commits, including broker redelivery and duplicate suppression.
 
-The test starts a disposable RabbitMQ 4.4.1 Testcontainer by default. It verifies the real startup declaration, all five event routes, the return of an unknown routing key, compatible and incompatible redeclarations, and delivery of a rejected message to the dead-letter queue with its original message ID.
+The test starts a disposable RabbitMQ 4.4.2 Testcontainer by default. It verifies the real startup declaration, all five event routes, the return of an unknown routing key, compatible and incompatible redeclarations, and delivery of a rejected message to the dead-letter queue with its original message ID.
 
 ```powershell
 dotnet test tests/RetailFlow.IntegrationTests/RetailFlow.IntegrationTests.csproj -c Release --filter 'FullyQualifiedName~RabbitMqTopologyTests|FullyQualifiedName~OutboxWorkerTests|FullyQualifiedName~RabbitMqAuditConsumerTests|FullyQualifiedName~ProcessedMessageTests|FullyQualifiedName~OrderAnalyticsProjectionTests|FullyQualifiedName~WorkerCrashRecoveryTests'

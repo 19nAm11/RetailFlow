@@ -36,7 +36,7 @@ public sealed partial class AccessPolicyTests
     {
         var (storeId, token) = await SeedContractAsync(db, api, ct);
         var http = new ContractClient(api, token, ct);
-        var baseline = await CaptureOrderWriteStateAsync(db, ct);
+        var baseline = await PermissionStateAsync(db, ct);
         var inputs = new Dictionary<string, object>
         {
             ["POST /api/v1/admin/users"] = new { identityIssuer = Issuer, identitySubject = "new-user" },
@@ -59,6 +59,18 @@ public sealed partial class AccessPolicyTests
             var method = new HttpMethod(operation.Method);
             var key = path == OrdersRoute ? "contract-json" : null;
             var json = JsonSerializer.Serialize(inputs[operation.Key]);
+            // Each fixture contains only required fields, or a single editable PATCH field.
+            var fields = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json)!;
+            await http.ErrorAsync(method, path, HttpStatusCode.BadRequest, "validation-failed", null, key);
+            foreach (var field in fields.Keys)
+            {
+                var partial = new Dictionary<string, JsonElement>(fields);
+                partial.Remove(field);
+                await http.ErrorAsync(method, path, HttpStatusCode.BadRequest, "validation-failed", partial, key);
+                partial[field] = JsonSerializer.SerializeToElement<object?>(null);
+                await http.ErrorAsync(method, path, HttpStatusCode.BadRequest, "validation-failed", partial, key);
+            }
+            await http.ErrorAsync(method, path + "?unexpected=true", HttpStatusCode.BadRequest, "validation-failed", fields, key);
             var first = JsonSerializer.Deserialize<JsonElement>(json).EnumerateObject().First();
             var duplicate = json[..^1] + $",\"{first.Name}\":{first.Value.GetRawText()}}}";
             foreach (var invalid in new[] { json[..^1], duplicate, json[..^1] + ",\"unexpected\":true}" })
@@ -69,7 +81,7 @@ public sealed partial class AccessPolicyTests
             await http.ErrorAsync(method, path, HttpStatusCode.UnsupportedMediaType, "unsupported-media-type",
                 new StringContent(json, Encoding.UTF8, "text/plain"), key);
         }
-        Assert.Equal(baseline, await CaptureOrderWriteStateAsync(db, ct));
+        Assert.Equal(baseline, await PermissionStateAsync(db, ct));
     });
 
     [Fact]

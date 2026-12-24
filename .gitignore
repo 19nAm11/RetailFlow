@@ -62,6 +62,9 @@ docker-compose.override.yml
 *.tfstate.*
 secrets.json
 secrets/
+mailpit-auth
+manager-login.txt
+*.p8
 credentials.json
 **/.aws/credentials
 id_rsa

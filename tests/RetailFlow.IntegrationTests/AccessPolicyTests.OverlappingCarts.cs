@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using RetailFlow.Api.Http;
 using RetailFlow.Application.Access;
 using RetailFlow.Domain.Catalog;
 using RetailFlow.Domain.Inventory;
@@ -122,7 +124,11 @@ public sealed partial class AccessPolicyTests
                 }
             }
             phase = "cleanup";
-        }, writers, maxPoolSize: poolSize, testTimeout: TimeSpan.FromMinutes(2), configureServices: diagnostics.Configure));
+        }, writers, maxPoolSize: poolSize, testTimeout: TimeSpan.FromMinutes(2), configureServices: services =>
+        {
+            diagnostics.Configure(services);
+            services.Configure<ApiRateLimits>(limits => limits.OrderCreation = requests.Length);
+        }));
 
         var report = new
         {

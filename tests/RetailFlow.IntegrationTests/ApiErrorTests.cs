@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using RetailFlow.Api.Http;
 using RetailFlow.Api.Orders;
 using Xunit;
@@ -36,7 +37,7 @@ public sealed partial class ApiErrorTests
                     ["Authentication:Audience"] = "retailflow-test"
                 });
             }));
-        using var client = productionFactory.CreateClient();
+        using var client = productionFactory.CreateClient(new() { BaseAddress = HttpsApiFactory.Address });
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/missing?value=synthetic-query");
         var clientId = Guid.NewGuid().ToString("D");
         request.Headers.Add("X-Correlation-ID", clientId);
@@ -139,6 +140,8 @@ public sealed partial class ApiErrorTests
         using var response = await client.GetAsync(path);
         using var problem = await AssertProblemAsync(response, HttpStatusCode.InternalServerError, "internal-error");
 
+        Assert.Equal("DENY", Assert.Single(response.Headers.GetValues("X-Frame-Options")));
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
         Assert.Equal("An unexpected error occurred while processing the request.", problem.RootElement.GetProperty("detail").GetString());
         Assert.DoesNotContain(InternalDetail, problem.RootElement.GetRawText());
         Assert.DoesNotContain(nameof(InvalidOperationException), problem.RootElement.GetRawText());
@@ -156,11 +159,15 @@ public sealed partial class ApiErrorTests
         Assert.Empty(await response.Content.ReadAsStringAsync());
     }
 
-    private static async Task<WebApplication> StartTestApiAsync()
+    private static async Task<WebApplication> StartTestApiAsync(OperationalCapture? capture = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
         builder.WebHost.UseTestServer();
         builder.AddRetailFlowHttp();
+        if (capture is not null)
+        {
+            builder.Logging.AddProvider(capture);
+        }
 
         var app = builder.Build();
         app.UseRetailFlowHttp();
@@ -181,6 +188,7 @@ public sealed partial class ApiErrorTests
             return Results.NoContent();
         });
         await app.StartAsync();
+        app.GetTestServer().BaseAddress = HttpsApiFactory.Address;
         return app;
     }
 

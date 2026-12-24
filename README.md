@@ -101,7 +101,7 @@ pwsh -NoProfile -File scripts/local-auth.ps1 Worker
 pwsh -NoProfile -File scripts/local-auth.ps1 Web
 ```
 
-Browse the [public site](https://localhost:5173) and [read-only retail demo](https://localhost:5173/demo) without signing in. For the [protected workspace](https://localhost:5173/app), sign in as `demo-manager` with the generated password on line two of the ignored `secrets/local-auth/manager-login.txt`, and select **Demo North**. Products, inventory and sales start empty. Follow the [sign-in guide](docs/local-sign-in.md) for Admin MFA enrollment, troubleshooting and shutdown.
+Browse the [public site](https://localhost:5173) and [read-only retail demo](https://localhost:5173/demo) without signing in. For the [protected workspace](https://localhost:5173/app), sign in as `demo-manager` with the generated password on line two of the private `%LOCALAPPDATA%/RetailFlow/local-auth/manager-login.txt`, and select **Demo North**. Products, inventory and sales start empty. Follow the [sign-in guide](docs/local-sign-in.md) for Admin MFA enrollment, troubleshooting and shutdown.
 
 Vite proxies `/api/v1` to the [loopback API](http://127.0.0.1:5080/health/ready). [Keycloak discovery](https://localhost:8443/realms/retailflow-dev/.well-known/openid-configuration) uses HTTPS. PostgreSQL listens locally on port 15432 and RabbitMQ on 5672. Redis is optional. Never put credentials in Vite variables or commit generated settings. See [configuration](docs/local-configuration.md).
 
@@ -113,11 +113,11 @@ Use a fresh fictional username each time. From the repository root, run the invi
 pwsh -NoProfile -File scripts/local-auth.ps1 Invite -Username invite-visitor
 ```
 
-Open [Mailpit](http://127.0.0.1:8025/) using the ignored `secrets/local-auth/mailpit-auth` file. Complete the emailed actions at Keycloak and return to [registration](https://localhost:5173/register) to sign in. The account remains pending until an MFA-authorized administrator [assigns a store role](docs/checkpoint-i-plus/registration-design.md#enrollment-lifecycle). Use **Check access** after approval. Settings shows current roles and links to the provider for profile and password changes. Keep the development inbox private.
+Open [Mailpit](http://127.0.0.1:8025/) using the private `%LOCALAPPDATA%/RetailFlow/local-auth/mailpit-auth` file. Complete the emailed actions at Keycloak and return to [registration](https://localhost:5173/register) to sign in. The account remains pending until an MFA-authorized administrator [assigns a store role](docs/checkpoint-i-plus/registration-design.md#enrollment-lifecycle). Use **Check access** after approval. Settings shows current roles and links to the provider for profile and password changes. Keep the development inbox private.
 
 ## Verify a checkout
 
-Start with the [Checkpoint J acceptance report](docs/checkpoint-j-acceptance-report.md) for measured results and their limits. The [testing strategy](docs/testing-strategy.md) maps business rules to test cases. The [fault matrix](docs/fault-injection.md) separates automated recovery checks from operator drills.
+See the [Checkpoint K security review](docs/security-review.md) for the hardening evidence and production release gaps. If you have an existing PostgreSQL Bookworm development volume, follow the [logical migration procedure](docs/local-postgresql.md#migrate-an-existing-bookworm-volume) before starting the updated stack. The [Checkpoint J acceptance report](docs/checkpoint-j-acceptance-report.md), [testing strategy](docs/testing-strategy.md) and [fault matrix](docs/fault-injection.md) document the earlier QA results and operator drills.
 
 The .NET integration suite uses Docker for disposable infrastructure, including PostgreSQL. Run the following commands from the root after installing dependencies.
 

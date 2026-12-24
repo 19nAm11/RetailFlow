@@ -1,6 +1,10 @@
 services:
   postgres:
-    image: postgres:19.0-bookworm
+    image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # Initialize volume ownership and switch to the service account.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-retailflow}
       POSTGRES_USER: ${POSTGRES_USER:-retailflow}
@@ -13,7 +17,9 @@ services:
         target: 5432
         protocol: tcp
     volumes:
-      - postgres-data:/var/lib/postgresql
+      # Preserve the legacy Bookworm volume for logical migration and rollback.
+      - postgres-alpine-data:/var/lib/postgresql
+    networks: [postgres-local]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -p 5432 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
@@ -23,7 +29,11 @@ services:
     stop_grace_period: 30s
 
   rabbitmq:
-    image: rabbitmq:4.4.1-management
+    image: rabbitmq:4.4.2-management@sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # Initialize volume ownership and switch to the service account.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
     profiles: [dev]
     hostname: retailflow-rabbitmq
     environment:
@@ -53,6 +63,7 @@ services:
         protocol: tcp
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
+    networks: [broker-local]
     healthcheck:
       test:
         - CMD-SHELL
@@ -64,7 +75,11 @@ services:
     stop_grace_period: 30s
 
   redis:
-    image: redis:8.12.0-alpine
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    user: redis
+    read_only: true
     profiles: [redis]
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
@@ -82,9 +97,13 @@ services:
       start_period: 5s
 
 volumes:
-  postgres-data:
+  postgres-alpine-data:
   rabbitmq-data:
 
 networks:
+  postgres-local:
+    driver: bridge
+  broker-local:
+    driver: bridge
   redis-local:
     driver: bridge

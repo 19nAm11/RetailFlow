@@ -1,8 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Console;
 using RetailFlow.Infrastructure.Configuration;
 using RetailFlow.Infrastructure.Messaging;
+using RetailFlow.Infrastructure.Observability;
 using RetailFlow.Infrastructure.Persistence;
 
 namespace RetailFlow.Worker;
@@ -11,16 +13,49 @@ internal static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        try
+        {
+            return await RunAsync(args);
+        }
+        catch (Exception error)
+        {
+            return OperationalLogging.HostFailed(error);
+        }
+    }
+
+    private static async Task<int> RunAsync(string[] args)
+    {
+        if (args is ["declare-topology"])
+        {
+            var connection = Environment.GetEnvironmentVariable("Messaging__ConnectionUri");
+            if (!Uri.TryCreate(connection, UriKind.Absolute, out var uri) ||
+                uri.Scheme is not ("amqp" or "amqps") || string.IsNullOrEmpty(uri.Host))
+            {
+                throw new InvalidOperationException("A topology operator connection is required.");
+            }
+
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await RabbitMqTopology.DeclareAsync(connection!, deadline.Token);
+            return 0;
+        }
+
         var recoverEvent = args is ["recover-event", ..];
         var rebuildAnalytics = args is ["rebuild-analytics", ..];
         var builder = Host.CreateApplicationBuilder(recoverEvent || rebuildAnalytics ? [] : args);
-        builder.Logging.AddJsonConsole(options =>
+        builder.Logging.AddOperationalLogs();
+        if (recoverEvent || rebuildAnalytics)
         {
-            options.IncludeScopes = true;
-            options.UseUtcTimestamp = true;
-            options.TimestampFormat = "O";
-        });
-        builder.Services.AddRetailFlowWorkerOptions(builder.Configuration);
+            // Reserve stdout for the restricted maintenance report. Keep diagnostics on stderr.
+            builder.Services.PostConfigure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
+        }
+        if (rebuildAnalytics)
+        {
+            builder.Services.AddRetailFlowMaintenanceOptions(builder.Configuration);
+        }
+        else
+        {
+            builder.Services.AddRetailFlowWorkerOptions(builder.Configuration);
+        }
         builder.Services.AddRetailFlowPersistence();
         if (recoverEvent)
         {

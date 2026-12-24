@@ -29,6 +29,8 @@ For a dashboard, collect the `RetailFlow.Messaging` meter with your metrics coll
 
 Metric labels use fixed stage, source, queue, and reason values. Event and correlation IDs appear in structured logs when available. Logs include the attempt, retry delay, and settlement outcome where applicable. They omit payloads, credentials, and raw exception messages.
 
+Use `Event`, `Code`, `CorrelationId` and `EventId` in the [operational JSON schema](operational-logging.md). `Published` follows confirmed publication and successful settlement in PostgreSQL. `AcknowledgementSent` records the client acknowledgement per queue. Verify the corresponding consumer receipts for durable effects.
+
 ## Demo thresholds and responses
 
 | Signal | Acceptable demo behavior | Investigate when | Operational response |

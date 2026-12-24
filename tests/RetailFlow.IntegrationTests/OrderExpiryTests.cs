@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using RetailFlow.Application.Events;
 using RetailFlow.Application.Orders;
@@ -113,6 +114,11 @@ public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database, Xu
         try
         {
             await WaitForExpiryAsync(db, due[1].OrderId, ct);
+            var capture = host.Services.GetRequiredService<OperationalCapture>();
+            capture.AssertAbsent("Injected expiry commit failure", "tr_fail_test_expiry");
+            Assert.Contains(capture.Records, row => row.GetProperty("Event").GetString() == "OrderExpiryFailed" &&
+                row.GetProperty("OrderId").GetGuid() == due[0].OrderId &&
+                row.GetProperty("FailureType").GetString() == "Database" && row.GetProperty("Retryable").GetBoolean());
             Assert.Equal(new[] { 2, 3 }, await ReadReservedAsync(db, ct));
             Assert.False(await db.OutboxEvents.AnyAsync(row => row.OrderId == due[0].OrderId, ct));
             Assert.False(await db.InventoryMovements.AnyAsync(row => row.OrderId == due[0].OrderId, ct));
@@ -373,6 +379,9 @@ public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database, Xu
         builder.Services.AddSingleton(eventJson);
         builder.Services.ConfigureDbContext<RetailFlowDbContext>(configured => configured.AddInterceptors(interceptors));
         builder.Services.AddHostedService<OrderExpiryWorker>();
+        var capture = new OperationalCapture();
+        builder.Services.AddSingleton(capture);
+        builder.Logging.AddProvider(capture);
         return builder.Build();
     }
 

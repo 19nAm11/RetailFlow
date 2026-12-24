@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -19,8 +20,7 @@ internal static class AnalyticsRebuildCommand
         var runId = Guid.NewGuid();
         var request = apply ? new AnalyticsRebuildRequest(args[2], Environment.UserName, args[3]) : null;
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(AnalyticsRebuildCommand).FullName!);
-        logger.LogInformation("Analytics rebuild started. Run {RunId}, apply {Apply}, database {Database}, operator {OperatorName}, ticket {Ticket}",
-            runId, apply, request?.ExpectedDatabase, Environment.UserName, request?.Ticket);
+        logger.LogInformation((int)LogCode.RebuildStarted, "Analytics rebuild started. Run {RunId}, apply {Apply}", runId, apply);
         await using var scope = services.CreateAsyncScope();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         try
@@ -30,18 +30,18 @@ internal static class AnalyticsRebuildCommand
             Console.WriteLine(JsonSerializer.Serialize(report));
             if (!report.Consistent)
             {
-                logger.LogError("Analytics rebuild failed consistency checks. Run {RunId}, database {Database}", runId, report.Database);
+                logger.LogError((int)LogCode.RebuildInconsistent, "Analytics rebuild failed consistency checks. Run {RunId}", runId);
                 return 1;
             }
 
-            logger.LogInformation("Analytics rebuild completed. Run {RunId}, database {Database}, applied {Applied}, differences {Differences}",
-                runId, report.Database, report.Applied, report.ProjectionDifferences);
+            logger.LogInformation((int)LogCode.RebuildCompleted, "Analytics rebuild completed. Run {RunId}, applied {Applied}, differences {Differences}",
+                runId, report.Applied, report.ProjectionDifferences);
             return 0;
         }
         catch (Exception error)
         {
-            logger.LogError("Analytics rebuild interrupted. Run {RunId}, failure {Failure}", runId,
-                error is Npgsql.PostgresException postgres ? postgres.SqlState : error.GetType().Name);
+            logger.LogError((int)LogCode.RebuildInterrupted, "Analytics rebuild interrupted. Run {RunId}, failure {FailureType}", runId,
+                OperationalLogging.Classify(error));
             return 1;
         }
     }

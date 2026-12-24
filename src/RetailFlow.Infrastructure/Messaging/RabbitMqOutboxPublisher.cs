@@ -90,7 +90,7 @@ public sealed class RabbitMqOutboxPublisher(IOptions<MessagingOptions> options) 
         connection = await factory.CreateConnectionAsync(cancellationToken);
         channel = await connection.CreateChannelAsync(new CreateChannelOptions(
             publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), cancellationToken);
-        await RabbitMqTopology.DeclareAsync(channel, cancellationToken);
+        await RabbitMqTopology.VerifyAsync(channel, cancellationToken);
         return channel;
     }
 

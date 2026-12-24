@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -31,6 +32,14 @@ internal sealed class ApiProblemDetailsWriter : IProblemDetailsWriter
             validation.Errors = validation.Errors
                 .GroupBy(error => string.Join('.', error.Key.Split('.').Select(JsonNamingPolicy.CamelCase.ConvertName)))
                 .ToDictionary(field => field.Key, field => field.SelectMany(error => error.Value).ToArray());
+        }
+        else if (status == StatusCodes.Status400BadRequest)
+        {
+            // Never forward parser exceptions, raw values or untrusted JSON property names.
+            var field = code == "invalid-cursor" ? "cursor" :
+                httpContext.GetEndpoint()?.Metadata.GetMetadata<IAcceptsMetadata>() is not null
+                    ? "body" : "request";
+            problem.Extensions["errors"] = new Dictionary<string, string[]> { [field] = [problem.Detail] };
         }
 
         httpContext.Response.StatusCode = status;
