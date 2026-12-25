@@ -61,6 +61,10 @@ jobs:
       - name: Build the solution
         run: dotnet build RetailFlow.slnx --configuration Release --no-restore
 
+      - name: Verify API and Worker JSON output and redaction
+        shell: pwsh
+        run: ./tests/ci/operational-logging.tests.ps1
+
       - name: Verify TRX and coverage gate failure handling
         shell: pwsh
         run: ./tests/ci/quality-gates.tests.ps1

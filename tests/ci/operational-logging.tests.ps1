@@ -1,8 +1,24 @@
 #Requires -Version 7.3
 # Run after a Release build. Capture only synthetic loopback processes in memory.
+param([scriptblock]$VerifyLocalExport)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $marker = 'private-' + [guid]::NewGuid().ToString('N')
+
+function Assert-Envelope($Record, [string]$Service) {
+    if ($Record.ServiceName -cne "RetailFlow.$Service" -or $Record.Environment -cne 'Development' -or
+        !$Record.Timestamp -or !$Record.Event -or $null -eq $Record.Code -or
+        $Record.LogLevel -cnotin @('Trace','Debug','Information','Warning','Error','Critical') -or
+        $Record.Operation -cnotmatch '^[A-Za-z]+$' -or
+        $Record.TraceId -cnotmatch '^[0-9a-f]{32}$' -or $Record.TraceId -eq ('0' * 32) -or
+        [guid]::ParseExact($Record.CorrelationId, 'D') -eq [guid]::Empty) {
+        throw "Invalid $Service log envelope."
+    }
+    $expected = @{ RequestCompleted = 'HttpRequest'; ExpiryScanFailed = 'ExpireOrders'; TopologyFailed = 'VerifyTopology'; HostFailed = 'HostStartup' }
+    if ($expected.ContainsKey($Record.Event) -and $Record.Operation -cne $expected[$Record.Event]) {
+        throw "Missing $Service operation context."
+    }
+}
 
 function Test-HostOutput([string]$Service, [switch]$Invalid) {
     $info = [Diagnostics.ProcessStartInfo]::new((Get-Command dotnet).Source)
@@ -21,6 +37,14 @@ function Test-HostOutput([string]$Service, [switch]$Invalid) {
     $settings = $info.Environment
     $profilePath = [IO.Directory]::CreateDirectory((Join-Path $root "TestResults/logging/$marker")).FullName
     foreach ($name in @('APPDATA','LOCALAPPDATA','USERPROFILE','HOME')) { $settings[$name] = $profilePath }
+    if ($VerifyLocalExport -and !$Invalid) {
+        foreach ($signal in 'logs','traces','metrics') {
+            $settings["OTEL_EXPORTER_OTLP_$($signal.ToUpperInvariant())_ENDPOINT"] = "http://127.0.0.1:4318/v1/$signal"
+        }
+        $settings['OTEL_METRIC_EXPORT_INTERVAL'] = '1000'
+        $settings['OTEL_BLRP_SCHEDULE_DELAY'] = '500'
+        $settings['OTEL_BSP_SCHEDULE_DELAY'] = '500'
+    }
     $settings['DOTNET_ENVIRONMENT'] = 'Development'
     $settings['Database__ConnectionString'] = "Host=127.0.0.1;Port=1;Database=$marker;Username=$marker;Password=$marker;Timeout=1"
     $settings['Messaging__ConnectionUri'] = "amqp://probe:$marker@127.0.0.1:1/probe"
@@ -49,6 +73,7 @@ function Test-HostOutput([string]$Service, [switch]$Invalid) {
                 if ($null -eq $line) { break }
                 if ($line.Contains($marker)) { throw 'Private value in stdout.' }
                 try { $record = $line | ConvertFrom-Json -ErrorAction Stop } catch { throw 'Non-JSON application log.' }
+                Assert-Envelope $record $Service
                 $records += $record.Event
                 if ($Invalid) { continue }
                 if ($Service -eq 'Api') {
@@ -65,6 +90,9 @@ function Test-HostOutput([string]$Service, [switch]$Invalid) {
                     }
                 } elseif ($records -contains 'ExpiryScanFailed' -and $records -contains 'TopologyFailed') { break }
             }
+            if ($VerifyLocalExport -and !$Invalid) {
+                & $VerifyLocalExport $Service $marker
+            }
         } finally { $timeout.Dispose() }
     } finally {
         if (!$process.HasExited -and !$process.WaitForExit(500)) { $process.Kill() }
@@ -76,6 +104,9 @@ function Test-HostOutput([string]$Service, [switch]$Invalid) {
     if ($errors.Contains($marker)) { throw 'Private value in stderr.' }
     if ($Invalid) {
         if ($exit -ne 1 -or !$errors.Contains('"Event":"HostFailed"')) { throw 'Expected safe fatal output.' }
+        $fatal = $errors | ConvertFrom-Json -ErrorAction Stop
+        Assert-Envelope $fatal $Service
+        if ($fatal.LogLevel -cne 'Critical' -or $fatal.Code -ne 9000 -or !$fatal.FailureType) { throw 'Missing fatal classification.' }
     } elseif ($Service -eq 'Api') {
         if ($records -notcontains 'RequestCompleted') { throw 'Missing request record.' }
     } elseif ($records -notcontains 'ExpiryScanFailed' -or $records -notcontains 'TopologyFailed') {

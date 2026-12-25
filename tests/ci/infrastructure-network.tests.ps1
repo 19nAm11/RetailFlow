@@ -16,6 +16,35 @@ try {
     $composeArgs = @('compose', '-p', 'retailflow-network-policy', '--env-file', $settings,
         '-f', "$root/compose.yaml", '-f', "$root/compose.local-auth.yaml", '--profile', 'dev', '--profile', 'redis')
     $configuration = docker @composeArgs config --format json | ConvertFrom-Json -AsHashtable
+    if ($configuration.services.collector -or $configuration.services.dashboard) {
+        throw 'Telemetry services must be absent without the observability profile.'
+    }
+    $enabled = docker @composeArgs --profile observability config --format json | ConvertFrom-Json -AsHashtable
+    $ports = @{ collector = 4318; dashboard = 18888 }
+    foreach ($name in $ports.Keys) {
+        $serviceConfig = $enabled.services[$name]
+        $port = $serviceConfig.ports
+        if ($serviceConfig.profiles.Count -ne 1 -or $serviceConfig.profiles[0] -ne 'observability' -or
+            $port.Count -ne 1 -or $port[0].host_ip -ne '127.0.0.1' -or [int]$port[0].target -ne $ports[$name] -or
+            [int]$port[0].published -ne $ports[$name] -or $serviceConfig.networks.Count -ne 1 -or
+            !$serviceConfig.networks.ContainsKey('observability-local') -or !$serviceConfig.read_only -or
+            $serviceConfig.privileged -or $serviceConfig.network_mode -or $serviceConfig.user -notmatch '^[1-9][0-9]*:[1-9][0-9]*$' -or
+            'ALL' -notin $serviceConfig.cap_drop -or $serviceConfig.image -cnotmatch '@sha256:[a-f0-9]{64}$') {
+            throw "Unexpected port, network, image or privilege for $name."
+        }
+    }
+    foreach ($name in $configuration.services.Keys) {
+        if ($enabled.services[$name].networks.ContainsKey('observability-local') -or
+            $enabled.services[$name].depends_on.collector -or $enabled.services[$name].depends_on.dashboard) {
+            throw "Unexpected telemetry dependency on $name."
+        }
+    }
+    $mount = $enabled.services.collector.volumes
+    if ($mount.Count -ne 1 -or !$mount[0].read_only -or $mount[0].type -ne 'bind' -or
+        $mount[0].target -ne '/etc/otelcol/retailflow.yaml' -or $enabled.services.dashboard.volumes.Count -or
+        $enabled.services.dashboard.environment.DASHBOARD__FRONTEND__AUTHMODE -cne 'BrowserToken') {
+        throw 'Expected only the read-only collector configuration and an authenticated dashboard.'
+    }
     foreach ($service in 'postgres','rabbitmq','redis','mailpit','keycloak') {
         $definition = $configuration.services[$service]
         if (!$definition -or !$definition.ports.Count -or
@@ -43,7 +72,7 @@ try {
         $postgresVolumes[0].source -ne 'postgres-alpine-data' -or $configuration.volumes.ContainsKey('postgres-data')) {
         throw 'The Alpine cluster must use its own named volume.'
     }
-    Write-Host 'Five Compose services bind only to loopback and infrastructure networks are isolated.'
+    Write-Host 'Default services stay independent. All seven profiled services bind only to loopback on dedicated networks.'
 } finally {
     Remove-Item -LiteralPath $settings -ErrorAction SilentlyContinue
 }

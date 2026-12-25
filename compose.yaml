@@ -96,11 +96,60 @@ services:
       retries: 5
       start_period: 5s
 
+  # Host-run API and Worker opt in independently. Only the collector can reach the dashboard's OTLP ports.
+  collector:
+    image: otel/opentelemetry-collector:0.156.0@sha256:0beba82d63792511591522a8d582904b9a8ae81710357bfcab731607b8b0ffe2
+    profiles: [observability]
+    command: ["--config=/etc/otelcol/retailflow.yaml"]
+    depends_on: [dashboard]
+    user: "10001:10001"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    mem_limit: 256m
+    environment:
+      GOMEMLIMIT: 204MiB
+    ports:
+      - "127.0.0.1:4318:4318"
+    volumes:
+      - type: bind
+        source: ./deploy/observability/collector.yaml
+        target: /etc/otelcol/retailflow.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [observability-local]
+
+  dashboard:
+    image: mcr.microsoft.com/aspire/dashboard:17.0@sha256:1a5bf5f466464c4e69e4a9c9de1051fd2e21f37376a66abde2625dc3d1170a6b
+    profiles: [observability]
+    user: "1654:1654"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    mem_limit: 768m
+    environment:
+      DASHBOARD__FRONTEND__AUTHMODE: BrowserToken
+      DASHBOARD__OTLP__AUTHMODE: Unsecured
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DASHBOARD__TELEMETRYLIMITS__MAXLOGCOUNT: "5000"
+      DASHBOARD__TELEMETRYLIMITS__MAXTRACECOUNT: "2000"
+      DASHBOARD__TELEMETRYLIMITS__MAXMETRICSCOUNT: "5000"
+    tmpfs:
+      - /tmp
+      - /home/app/.cache:uid=1654,gid=1654,mode=0700
+      - /home/app/.aspnet:uid=1654,gid=1654,mode=0700
+    ports:
+      - "127.0.0.1:18888:18888"
+    networks: [observability-local]
+
 volumes:
   postgres-alpine-data:
   rabbitmq-data:
 
 networks:
+  observability-local:
+    driver: bridge
   postgres-local:
     driver: bridge
   broker-local:

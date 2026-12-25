@@ -10,7 +10,7 @@ function Get-RetailFlowImages {
             $images.Add($Matches[2], $Matches[1])
         }
     }
-    foreach ($key in 'postgres','rabbitmq','redis','keycloak','mailpit') {
+    foreach ($key in 'postgres','rabbitmq','redis','keycloak','mailpit','opentelemetry-collector','dashboard') {
         if (!$images.ContainsKey($key)) { throw "Missing image for $key" }
     }
     return $images
