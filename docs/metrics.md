@@ -77,6 +77,8 @@ For a Prometheus backend that normalizes dots to underscores and appends `_total
 
 Use counter increases for throughput and event failures. For event processing failures filter `retailflow.consumer.failures` to `reason` values `transient`, `permanent_failure` and `retry_budget_unavailable`. The first means a retry is scheduled. The latter two indicate rejection. A delivery attempt counts once, even if settlement subsequently fails. Track session and settlement failures separately. Use max or latest for shared outbox depths across Worker replicas. If the PostgreSQL sample is unavailable, suppress stale backlog figures. A healthy empty sample reports zero.
 
+See the [operational alert guide](operational-alerts.md) for severity, starting thresholds, and operator actions.
+
 ## Verification
 
 Run the integration tests with disposable PostgreSQL and RabbitMQ and no external service overrides.

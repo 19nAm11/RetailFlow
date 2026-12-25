@@ -1,0 +1,13 @@
+# Optional local overlay. Keep the credential-free exporter on loopback.
+services:
+  rabbitmq:
+    ports:
+      - host_ip: 127.0.0.1
+        published: "${RABBITMQ_METRICS_PORT:-15692}"
+        target: 15692
+        protocol: tcp
+    volumes:
+      - type: bind
+        source: ./deploy/rabbitmq/enabled_plugins
+        target: /etc/rabbitmq/enabled_plugins
+        read_only: true

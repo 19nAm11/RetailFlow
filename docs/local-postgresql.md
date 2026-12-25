@@ -1,5 +1,7 @@
 # Local PostgreSQL
 
+See the [PostgreSQL operations runbook](postgresql-operations.md) for connection, transaction, lock, migration, storage, and query diagnostics.
+
 Docker Compose runs `postgres:19.0-alpine3.25` and stores the cluster in the `postgres-alpine-data` named volume. It publishes TCP port `15432` on `127.0.0.1` by default. Run the commands below from the RetailFlow repository root in PowerShell 7.3 or newer with Docker Desktop running Linux containers. **If you already have a `postgres-data` volume, migrate before starting the updated application.** The new volume is separate and will be empty on first start. [PostgreSQL Docker image documentation](https://hub.docker.com/_/postgres)
 
 ## Migrate an existing Bookworm volume
@@ -133,6 +135,8 @@ if ((Read-Host 'Type retailflow_demo to delete and recreate the demo database') 
 ```
 
 ## Back up
+
+See the [PostgreSQL backup and recovery policy](postgresql-backups.md) for schedules, retention, encryption, managed snapshots, and isolated restore verification.
 
 To back up a running database, write a custom-format archive, list its contents to check readability, and copy it to the ignored `backups/` directory. The dump contains the selected database. Keep it private. [PostgreSQL pg_dump documentation](https://www.postgresql.org/docs/19/app-pgdump.html)
 
