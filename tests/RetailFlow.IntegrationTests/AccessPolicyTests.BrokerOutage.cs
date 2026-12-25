@@ -19,6 +19,7 @@ using RetailFlow.Infrastructure.Messaging;
 using RetailFlow.Infrastructure.Persistence;
 using RetailFlow.Infrastructure.Persistence.Entities;
 using RetailFlow.Worker;
+using RetailFlow.Infrastructure.Observability;
 using Xunit;
 
 namespace RetailFlow.IntegrationTests;
@@ -31,8 +32,10 @@ public sealed partial class AccessPolicyTests
     {
         await using var broker = new RabbitMqTestBroker();
         await broker.StartAsync();
+        var spans = new TraceCapture();
+        using var tracing = spans.Listen();
         var apiLogs = new OperationalCapture();
-        var workerLogs = new OperationalCapture();
+        var workerLogs = new OperationalCapture(LogService.Worker);
         await RunAsync(async (db, api, ct) =>
         {
             var stopwatch = Stopwatch.StartNew();
@@ -78,6 +81,13 @@ public sealed partial class AccessPolicyTests
                 var order = await db.Orders.AsNoTracking().SingleAsync(ct);
                 var message = await db.OutboxEvents.AsNoTracking().SingleAsync(ct);
                 var correlationId = Guid.Parse(Assert.Single(response.Headers.GetValues("X-Correlation-ID")));
+                Assert.True(ActivityContext.TryParse(message.TraceParent, null, out var persisted));
+                var request = Assert.Single(spans.Spans, span => span.SpanId == persisted.SpanId);
+                Assert.Equal(ActivityKind.Server, request.Kind);
+                Assert.Equal(request.TraceId, persisted.TraceId);
+                Assert.Equal(201, request.GetTagItem("http.response.status_code"));
+                Assert.Contains(spans.Spans, span => span.ParentSpanId == request.SpanId && span.Kind == ActivityKind.Client &&
+                    span.GetTagItem("db.system.name") as string == "postgresql");
                 var reservations = await db.StockReservations.AsNoTracking().OrderBy(row => row.ProductId)
                     .Select(row => new { row.OrderId, row.Quantity, row.State }).ToListAsync(ct);
                 var receiptsWhileStopped = await db.ProcessedMessages.CountAsync(ct);
@@ -166,16 +176,47 @@ public sealed partial class AccessPolicyTests
                 Assert.Equal(new[] { OrderAnalyticsEventHandler.ConsumerName, ProcessedAuditEventHandler.ConsumerName },
                     receipts.Select(row => row.ConsumerName));
                 Assert.All(receipts, receipt => Assert.Equal(OrderReserved.EventType, receipt.EventType));
+                Assert.Contains(apiLogs.Records, row => row.GetProperty("Event").GetString() == "OrderCreated" &&
+                    row.GetProperty("TraceId").GetString() == persisted.TraceId.ToString() &&
+                    row.GetProperty("CorrelationId").GetGuid() == correlationId && row.GetProperty("OrderId").GetGuid() == orderId &&
+                    row.GetProperty("StoreId").GetGuid() == storeId && row.GetProperty("Operation").GetString() == "HttpRequest");
                 Assert.Contains(apiLogs.Records, row => row.GetProperty("Event").GetString() == "RequestCompleted" &&
                     row.GetProperty("CorrelationId").GetGuid() == correlationId && row.GetProperty("StatusCode").GetInt32() == 201);
                 // Receipts can be committed slightly before BasicAckAsync returns.
                 await WaitForBrokerOutagePhaseAsync("correlated dispatch and acknowledgements",
                     _ => Task.FromResult(workerLogs.Records.Where(row =>
                         row.TryGetProperty("CorrelationId", out var correlation) && correlation.GetGuid() == correlationId &&
+                        row.GetProperty("TraceId").GetString() == persisted.TraceId.ToString() &&
                         row.TryGetProperty("EventId", out var id) && id.GetGuid() == message.EventId).ToArray()),
-                    rows => rows.Any(row => row.GetProperty("Event").GetString() == "Published") &&
-                        rows.Where(row => row.GetProperty("Event").GetString() == "AcknowledgementSent")
+                    rows => rows.Any(row => row.GetProperty("Event").GetString() == "Published" &&
+                        row.GetProperty("Operation").GetString() == "DispatchOutbox") &&
+                        rows.Where(row => row.GetProperty("Event").GetString() == "AcknowledgementSent" &&
+                            row.GetProperty("Operation").GetString() == "ConsumeEvent")
                             .Select(row => row.GetProperty("Queue").GetString()).Distinct().Count() == 2, ct);
+                // Completion logs precede scope disposal and export. Wait for both finished spans too.
+                await WaitForBrokerOutagePhaseAsync("exported consumer spans",
+                    _ => Task.FromResult(spans.Spans.Where(span => span.TraceId == persisted.TraceId &&
+                        span.Kind == ActivityKind.Consumer).ToArray()),
+                    finished => finished.Select(span => span.GetTagItem("messaging.destination.name")).Distinct().Count() == 2, ct);
+                var orderTrace = spans.Spans.Where(span => span.TraceId == persisted.TraceId).ToArray();
+                var sent = Assert.Single(orderTrace, span => span.Kind == ActivityKind.Producer && span.Status == ActivityStatusCode.Ok);
+                Assert.Equal(request.SpanId, sent.ParentSpanId);
+                var consumers = orderTrace.Where(span => span.Kind == ActivityKind.Consumer && span.ParentSpanId == sent.SpanId).ToArray();
+                Assert.Equal(2, consumers.Select(span => span.GetTagItem("messaging.destination.name")).Distinct().Count());
+                Assert.All(consumers, consumer => Assert.Contains(orderTrace, span =>
+                    span.Kind == ActivityKind.Client && span.ParentSpanId == consumer.SpanId));
+                Assert.All(orderTrace, span =>
+                {
+                    Assert.Equal(OperationalTracing.SourceName, span.Source.Name);
+                    Assert.Empty(span.Events);
+                    Assert.DoesNotContain(span.TagObjects, field => field.Key is "db.statement" or "db.query.text" or "url.full"
+                        or "messaging.message.id" or "enduser.id");
+                    var text = span.DisplayName + string.Join(",", span.TagObjects);
+                    foreach (var marker in new[] { token, subject, idempotencyKey, orderId.ToString(), storeId.ToString(), broker.ConnectionUri.AbsoluteUri })
+                    {
+                        Assert.DoesNotContain(marker, text);
+                    }
+                });
                 apiLogs.AssertAbsent(token, subject, idempotencyKey);
                 workerLogs.AssertAbsent(token, subject, idempotencyKey, broker.ConnectionUri.AbsoluteUri);
                 Assert.Equal((orderId, message.EventId, OrderStatus.Reserved, 0m),

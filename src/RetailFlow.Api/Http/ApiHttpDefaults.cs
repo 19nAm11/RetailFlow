@@ -24,7 +24,9 @@ public static class ApiHttpDefaults
         });
         builder.AddBrowserSecurity();
         builder.Services.AddRequestLimits();
-        builder.Logging.AddOperationalLogs();
+        builder.Services.AddMetrics();
+        builder.Services.AddSingleton<ApiMetrics>();
+        builder.Logging.AddOperationalLogs(LogService.Api, builder.Environment.EnvironmentName, builder.Configuration);
 
         builder.Services.AddSingleton<IProblemDetailsWriter, ApiProblemDetailsWriter>();
         builder.Services.AddProblemDetails();

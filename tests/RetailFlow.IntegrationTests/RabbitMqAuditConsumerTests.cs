@@ -294,7 +294,7 @@ public sealed class RabbitMqAuditConsumerTests : IAsyncLifetime
         await using var channel = await CreatePublisherAsync(connection, ct);
         await RabbitMqTopology.DeclareAsync(channel, ct);
         var workerUri = await broker.CreateRestrictedAccountAsync("worker", ct);
-        var logs = new OperationalCapture();
+        var logs = new OperationalCapture(LogService.Worker);
         var received = new TaskCompletionSource<AuditDelivery>(TaskCreationOptions.RunContinuationsAsynchronously);
         var probe = new AcknowledgementProbe();
         using var host = CreateHost((message, _) =>

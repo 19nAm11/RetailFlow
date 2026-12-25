@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -11,6 +12,7 @@ public sealed class MessagingMetrics
     public const string MeterName = "RetailFlow.Messaging";
     internal const int BacklogAgeThresholdSeconds = 120;
 
+    private readonly Histogram<double> _jobDuration;
     private readonly Counter<long> _published;
     private readonly Counter<long> _publishFailures;
     private readonly Counter<long> _consumerFailures;
@@ -21,12 +23,14 @@ public sealed class MessagingMetrics
     public MessagingMetrics(IMeterFactory meterFactory)
     {
         var meter = meterFactory.Create(MeterName);
+        _jobDuration = meter.CreateHistogram<double>("retailflow.job.duration", "s", "Elapsed time for one Worker batch or sample, excluding idle delay.");
         _published = meter.CreateCounter<long>("retailflow.outbox.published", "{event}", "Confirmed and settled outbox events.");
         _publishFailures = meter.CreateCounter<long>("retailflow.outbox.publish.failures", "{failure}", "Outbox dispatch failures by reason.");
         _consumerFailures = meter.CreateCounter<long>("retailflow.consumer.failures", "{failure}", "Consumer delivery or transport failures by queue and reason.");
         _retryAttempts = meter.CreateCounter<long>("retailflow.messaging.retry.attempts", "{retry}", "Publish retries started and consumer requeues issued.");
 
         meter.CreateObservableGauge("retailflow.outbox.unpublished", () => ObserveOutbox(snapshot => snapshot.Unpublished), "{event}");
+        meter.CreateObservableGauge("retailflow.outbox.pending", () => ObserveOutbox(snapshot => snapshot.Unpublished - snapshot.Quarantined), "{event}");
         meter.CreateObservableGauge("retailflow.outbox.quarantined", () => ObserveOutbox(snapshot => snapshot.Quarantined), "{event}");
         meter.CreateObservableGauge("retailflow.outbox.oldest_unpublished.age", () => ObserveOutbox(snapshot => snapshot.OldestUnpublishedSeconds), "s");
         meter.CreateObservableGauge("retailflow.outbox.oldest_pending.age", () => ObserveOutbox(snapshot => snapshot.OldestPendingSeconds), "s");
@@ -40,6 +44,9 @@ public sealed class MessagingMetrics
         services.AddMetrics();
         services.TryAddSingleton<MessagingMetrics>();
     }
+
+    internal void RecordJob(string job, long started) => _jobDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds,
+        new KeyValuePair<string, object?>("job", job));
 
     internal void Published() => _published.Add(1);
 

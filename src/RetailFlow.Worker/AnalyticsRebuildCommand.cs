@@ -20,6 +20,7 @@ internal static class AnalyticsRebuildCommand
         var runId = Guid.NewGuid();
         var request = apply ? new AnalyticsRebuildRequest(args[2], Environment.UserName, args[3]) : null;
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(AnalyticsRebuildCommand).FullName!);
+        using var operationScope = logger.BeginScope(new LogCorrelation(runId, Operation: LogOperation.RebuildAnalytics));
         logger.LogInformation((int)LogCode.RebuildStarted, "Analytics rebuild started. Run {RunId}, apply {Apply}", runId, apply);
         await using var scope = services.CreateAsyncScope();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));

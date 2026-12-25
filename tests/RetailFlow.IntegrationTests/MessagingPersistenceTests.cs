@@ -129,6 +129,12 @@ public sealed class MessagingPersistenceTests(PostgreSqlTestDatabase database)
                 """, cancellationToken));
             Assert.Equal(PostgresErrorCodes.CheckViolation, rewrite.SqlState);
 
+            var traceRewrite = await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE retailflow.outbox_events SET trace_parent = '00-11111111111111111111111111111111-2222222222222222-01'
+                WHERE event_id = {message.EventId};
+                """, cancellationToken));
+            Assert.Equal(PostgresErrorCodes.CheckViolation, traceRewrite.SqlState);
+
             message.AttemptCount = 1;
             message.QuarantinedAtUtc = CreatedAt.AddMinutes(1);
             message.LastErrorCode = "payload-rejected";

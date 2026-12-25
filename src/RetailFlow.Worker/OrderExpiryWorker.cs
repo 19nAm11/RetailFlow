@@ -13,7 +13,7 @@ using RetailFlow.Infrastructure.Persistence;
 namespace RetailFlow.Worker;
 
 public sealed class OrderExpiryWorker(IServiceScopeFactory scopes, IOptions<OperationalOptions> options,
-    ILogger<OrderExpiryWorker> logger) : BackgroundService
+    MessagingMetrics metrics, ILogger<OrderExpiryWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -22,6 +22,9 @@ public sealed class OrderExpiryWorker(IServiceScopeFactory scopes, IOptions<Oper
         (DateTime CutoffUtc, OrderExpiryCandidate After)? sweep = null;
         while (!stoppingToken.IsCancellationRequested)
         {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            using var scan = OperationalTracing.StartJob("orders.expire");
+            using var operationScope = logger.BeginScope(new LogCorrelation(Guid.NewGuid(), Operation: LogOperation.ExpireOrders));
             try
             {
                 sweep = await ProcessBatchAsync(sweep, settings.ExpiryBatchSize, stoppingToken);
@@ -30,6 +33,10 @@ public sealed class OrderExpiryWorker(IServiceScopeFactory scopes, IOptions<Oper
             {
                 logger.LogWarning((int)LogCode.ExpiryScanFailed, "Expiry scan failed with {FailureType}. Retry on next poll {Retryable}",
                     OperationalLogging.Classify(exception), true);
+            }
+            finally
+            {
+                metrics.RecordJob("orders.expire", started);
             }
 
             await Task.Delay(pollInterval, stoppingToken);

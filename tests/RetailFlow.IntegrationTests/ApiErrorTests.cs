@@ -22,6 +22,25 @@ public sealed partial class ApiErrorTests
     private const string InternalDetail = "synthetic-internal-detail";
 
     [Fact]
+    public async Task HttpMetricsCountEachRequestOnceAndUseOnlyBoundedRouteLabels()
+    {
+        using var metrics = new MessagingMetricProbe();
+        await using var app = await StartTestApiAsync();
+        using var client = app.GetTestClient();
+        using var missing = await client.GetAsync("/api/v1/customer-private-value?q=secret-marker");
+        using var failed = await client.GetAsync("/api/v1/test-throw");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        Assert.Equal(2, metrics.TotalSamples("retailflow.http.requests"));
+        Assert.Equal(2, metrics.TotalSamples("retailflow.http.request.duration"));
+        foreach (var (route, status) in new[] { ("unmatched", "404"), ("/api/v1/test-throw", "500") })
+        {
+            Assert.Equal(1d, metrics.Sum("retailflow.http.requests", ("method", "GET"), ("route", route), ("status", status)));
+            Assert.True(metrics.Last("retailflow.http.request.duration", ("method", "GET"), ("route", route), ("status", status)) >= 0);
+        }
+    }
+
+    [Fact]
     public async Task UnknownEndpointReturnsNotFoundWithServerCorrelationId()
     {
         using var factory = new WebApplicationFactory<Program>();

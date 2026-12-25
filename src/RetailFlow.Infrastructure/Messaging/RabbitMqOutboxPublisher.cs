@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text.Json;
@@ -46,6 +47,7 @@ public sealed class RabbitMqOutboxPublisher(IOptions<MessagingOptions> options) 
 
         var properties = new BasicProperties
         {
+            Headers = OperationalTracing.Headers(System.Diagnostics.Activity.Current),
             MessageId = message.EventId.ToString("D"),
             CorrelationId = message.CorrelationId.ToString("D"),
             Type = message.EventType,

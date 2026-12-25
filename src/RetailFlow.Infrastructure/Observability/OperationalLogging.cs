@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Configuration;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.EntityFrameworkCore;
@@ -16,29 +18,92 @@ using RetailFlow.Infrastructure.Persistence;
 
 namespace RetailFlow.Infrastructure.Observability;
 
-public sealed record LogCorrelation(Guid CorrelationId, Guid? EventId = null, string? RecoveryTarget = null);
+public enum LogService { Api, Worker }
+
+public enum LogOperation
+{
+    HttpRequest, ExpireOrders, DispatchOutbox, ConsumeEvent, ConsumerSession, VerifyTopology,
+    SampleMessaging, RecoverEvent, RebuildAnalytics
+}
+
+public sealed record LogCorrelation(Guid CorrelationId, Guid? EventId = null, string? RecoveryTarget = null,
+    LogOperation? Operation = null)
+{
+    internal ActivityTraceId TraceId { get; } = OperationalLogging.CurrentTraceId();
+}
+
+public sealed class LogIdentity(LogService service, string? environment)
+{
+    public string ServiceName { get; } = service switch
+    {
+        LogService.Api => "RetailFlow.Api",
+        LogService.Worker => "RetailFlow.Worker",
+        _ => throw new ArgumentOutOfRangeException(nameof(service))
+    };
+
+    // Host settings can contain private text. Only known deployment labels may leave the process.
+    public string EnvironmentName { get; } = environment?.ToUpperInvariant() switch
+    {
+        "DEVELOPMENT" => "Development",
+        "STAGING" => "Staging",
+        "PRODUCTION" or null => "Production",
+        "TESTING" => "Testing",
+        _ => "Other"
+    };
+}
 
 public enum FailureKind { Database, Broker, Timeout, Cancelled, Transport, Configuration, Unexpected }
 
 public static class OperationalLogging
 {
     // Exceptions escaping Main are normally printed with all inner messages, even before DI exists.
-    public static int HostFailed(Exception error)
+    public static int HostFailed(Exception error, LogService service, string? environment)
     {
-        Console.Error.WriteLine(JsonSerializer.Serialize(new
-        {
-            Timestamp = DateTimeOffset.UtcNow,
-            LogLevel = "Critical",
-            Event = "HostFailed",
-            FailureType = Classify(error).ToString()
-        }));
+        var fields = CreateRecord(new LogIdentity(service, environment), LogLevel.Critical, nameof(LogCode.HostFailed),
+            (int)LogCode.HostFailed, "HostStartup");
+        fields["FailureType"] = Classify(error).ToString();
+        WriteRecord(fields, Console.Error);
         return 1;
     }
 
-    public static void AddOperationalLogs(this ILoggingBuilder logging)
+    internal static ActivityTraceId CurrentTraceId() =>
+        Activity.Current is { TraceId: var id } && id != default ? id : ActivityTraceId.CreateRandom();
+
+    internal static Dictionary<string, object?> CreateRecord(LogIdentity host, LogLevel level, string eventName, int code,
+        string operation) => new()
+        {
+            ["Timestamp"] = DateTimeOffset.UtcNow,
+            ["LogLevel"] = level.ToString(),
+            ["ServiceName"] = host.ServiceName,
+            ["Environment"] = host.EnvironmentName,
+            ["Operation"] = operation,
+            ["Event"] = eventName,
+            ["Code"] = code
+        };
+
+    internal static void WriteRecord(Dictionary<string, object?> fields, TextWriter writer)
+    {
+        // Startup and unscoped framework diagnostics may have no request or message context.
+        if (!fields.ContainsKey("TraceId"))
+        {
+            fields["TraceId"] = CurrentTraceId().ToHexString();
+        }
+        if (!fields.ContainsKey("CorrelationId"))
+        {
+            fields["CorrelationId"] = Guid.NewGuid();
+        }
+        writer.WriteLine(JsonSerializer.Serialize(fields));
+    }
+
+    public static void AddOperationalLogs(this ILoggingBuilder logging, LogService service, string environment, IConfiguration configuration)
     {
         // No parallel Debug, EventSource or default console sink with unfiltered state.
         logging.ClearProviders();
+        logging.Services.AddSingleton(new LogIdentity(service, environment));
+        if (TelemetryExport.Endpoint(configuration, "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") is { } endpoint)
+        {
+            logging.Services.AddSingleton(services => new OperationalLogExport(services.GetRequiredService<LogIdentity>(), endpoint));
+        }
         logging.Services.Configure<LoggerFactoryOptions>(options => options.ActivityTrackingOptions = ActivityTrackingOptions.None);
         logging.AddConsole().AddConsoleFormatter<OperationalJsonFormatter, ConsoleFormatterOptions>();
         logging.Services.PostConfigure<ConsoleLoggerOptions>(options => options.FormatterName = OperationalJsonFormatter.FormatterName);
@@ -64,7 +129,7 @@ public static class OperationalLogging
 }
 
 // Never call the message formatter or serialize Exception, untyped scopes, arbitrary objects or category names.
-public sealed class OperationalJsonFormatter() : ConsoleFormatter(FormatterName)
+public sealed class OperationalJsonFormatter(LogIdentity host, OperationalLogExport? export = null) : ConsoleFormatter(FormatterName)
 {
     public const string FormatterName = "retailflow";
 
@@ -77,13 +142,8 @@ public sealed class OperationalJsonFormatter() : ConsoleFormatter(FormatterName)
             return;
         }
 
-        var fields = new Dictionary<string, object?>
-        {
-            ["Timestamp"] = DateTimeOffset.UtcNow,
-            ["LogLevel"] = entry.LogLevel.ToString(),
-            ["Event"] = code ?? Source(entry.Category),
-            ["Code"] = entry.EventId.Id
-        };
+        var eventName = code ?? Source(entry.Category);
+        var fields = OperationalLogging.CreateRecord(host, entry.LogLevel, eventName, entry.EventId.Id, eventName);
         if (entry.Exception is not null)
         {
             fields["FailureType"] = OperationalLogging.Classify(entry.Exception).ToString();
@@ -101,12 +161,18 @@ public sealed class OperationalJsonFormatter() : ConsoleFormatter(FormatterName)
         {
             if (scope is LogCorrelation correlation)
             {
-                output["CorrelationId"] = correlation.CorrelationId;
+                output["TraceId"] = correlation.TraceId.ToHexString();
+                AddField(output, "CorrelationId", correlation.CorrelationId);
+                if (correlation.Operation is { } operation && Enum.GetName(operation) is { } name)
+                {
+                    output["Operation"] = name;
+                }
                 AddField(output, "EventId", correlation.EventId);
                 AddField(output, "RecoveryTarget", correlation.RecoveryTarget);
             }
         }, fields);
-        writer.WriteLine(JsonSerializer.Serialize(fields));
+        OperationalLogging.WriteRecord(fields, writer);
+        export?.Emit(entry.LogLevel, entry.EventId.Id, eventName, fields);
     }
 
     private static string Source(string category) => category switch
@@ -121,7 +187,8 @@ public sealed class OperationalJsonFormatter() : ConsoleFormatter(FormatterName)
     {
         object? approved = (key, value) switch
         {
-            ("CorrelationId" or "EventId" or "RunId" or "OrderId" or "StoreId" or "ProductId", Guid id) => id,
+            ("CorrelationId" or "EventId" or "RunId" or "OrderId" or "StoreId" or "ProductId" or "MovementId",
+                Guid id) when id != Guid.Empty => id,
             ("Route", RoutePattern route) => route.RawText,
             ("Route", null) => "(unmatched)",
             ("Method", "GET" or "POST" or "PATCH" or "PUT" or "DELETE" or "HEAD" or "OPTIONS" or "OTHER") => value,
@@ -137,7 +204,7 @@ public sealed class OperationalJsonFormatter() : ConsoleFormatter(FormatterName)
             ("Outcome", OrderClosureOutcome outcome) => outcome.ToString(),
             ("EventType", string type) => OperationalLogging.EventType(type),
             ("RecoveryTarget", "Audit" or "Analytics" or "Outbox") => value,
-            ("Operation", "read" or "fill" or "invalidate") => value,
+            ("CacheOperation", "read" or "fill" or "invalidate") => value,
             ("Source", "postgres" or "rabbitmq") => value,
             ("Exchange", RabbitMqTopology.EventsExchange) => value,
             ("Queue", RabbitMqTopology.AuditQueue or RabbitMqTopology.OrderAnalyticsQueue or

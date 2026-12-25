@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using System.Net;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
@@ -91,6 +92,8 @@ public sealed partial class AccessPolicyTests
 
             await using var apiDb = new RetailFlowDbContext(options["api"]);
             await using var workerDb = new RetailFlowDbContext(options["worker"]);
+            Assert.Equal(HealthStatus.Healthy, await PostgreSqlSchemaTests.ProbeAsync(apiDb.Database.GetConnectionString()!, ct));
+            Assert.Equal(HealthStatus.Unhealthy, await PostgreSqlSchemaTests.ProbeAsync(workerDb.Database.GetConnectionString()!, ct));
             await using var recovery = new RetailFlowDbContext(options["recovery"]);
             await using var rebuildDb = new RetailFlowDbContext(options["rebuild"]);
             await Denied(apiDb, "UPDATE retailflow.outbox_events SET published_at = NULL", ct);

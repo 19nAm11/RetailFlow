@@ -1,5 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using RetailFlow.Infrastructure.Configuration;
+using RetailFlow.Infrastructure.Health;
 using RetailFlow.Infrastructure.Persistence;
 using Xunit;
 
@@ -9,6 +15,38 @@ namespace RetailFlow.IntegrationTests;
 [Trait("Category", "PostgreSql")]
 public sealed class PostgreSqlSchemaTests(PostgreSqlTestDatabase database)
 {
+    [Fact]
+    public Task PostgreSqlReadinessRejectsAnEmptySchemaAndReadOnlySessionsWithoutChangingData() =>
+        database.RunAsync(async (options, ct) =>
+        {
+            await using var db = new RetailFlowDbContext(options);
+            var connection = db.Database.GetConnectionString()!;
+            Assert.Equal(HealthStatus.Unhealthy, await ProbeAsync(connection, ct));
+            Assert.Empty(await db.Database.GetAppliedMigrationsAsync(ct));
+            Assert.False(await db.Database.SqlQueryRaw<bool>(
+                """SELECT EXISTS (SELECT FROM pg_catalog.pg_namespace WHERE nspname = 'retailflow') AS "Value" """).SingleAsync(ct));
+
+            await db.Database.MigrateAsync(ct);
+            Assert.Equal(HealthStatus.Healthy, await ProbeAsync(connection, ct));
+            var readOnly = new NpgsqlConnectionStringBuilder(connection)
+            {
+                Pooling = false,
+                Options = "-c default_transaction_read_only=on"
+            };
+            Assert.Equal(HealthStatus.Unhealthy, await ProbeAsync(readOnly.ConnectionString, ct));
+            Assert.Equal(HealthStatus.Healthy, await ProbeAsync(connection, ct));
+            Assert.Empty(await db.Orders.AsNoTracking().ToListAsync(ct));
+            Assert.Empty(await db.OutboxEvents.AsNoTracking().ToListAsync(ct));
+        });
+
+    internal static async Task<HealthStatus> ProbeAsync(string connection, CancellationToken ct)
+    {
+        var probe = new PostgresHealthCheck(Options.Create(new DatabaseOptions { ConnectionString = connection }),
+            NullLogger<PostgresHealthCheck>.Instance);
+        var result = await probe.CheckHealthAsync(new HealthCheckContext(), ct);
+        return result.Status;
+    }
+
     [Fact]
     public Task CanQueryPostgreSqlThroughTheRegisteredContext() =>
         database.RunAsync(async (options, cancellationToken) =>

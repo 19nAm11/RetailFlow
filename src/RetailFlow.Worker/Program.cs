@@ -13,36 +13,39 @@ internal static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        HostApplicationBuilder? builder = null;
         try
         {
-            return await RunAsync(args);
+            if (args is ["declare-topology"])
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var connection = Environment.GetEnvironmentVariable("Messaging__ConnectionUri");
+                if (!Uri.TryCreate(connection, UriKind.Absolute, out var uri) ||
+                    uri.Scheme is not ("amqp" or "amqps") || string.IsNullOrEmpty(uri.Host))
+                {
+                    throw new InvalidOperationException("A topology operator connection is required.");
+                }
+
+                await RabbitMqTopology.DeclareAsync(connection!, deadline.Token);
+                return 0;
+            }
+
+            var recoverEvent = args is ["recover-event", ..];
+            var rebuildAnalytics = args is ["rebuild-analytics", ..];
+            builder = Host.CreateApplicationBuilder(recoverEvent || rebuildAnalytics ? [] : args);
+            return await RunAsync(builder, args, recoverEvent, rebuildAnalytics);
         }
         catch (Exception error)
         {
-            return OperationalLogging.HostFailed(error);
+            return OperationalLogging.HostFailed(error, LogService.Worker,
+                builder?.Environment.EnvironmentName ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT"));
         }
     }
 
-    private static async Task<int> RunAsync(string[] args)
+    private static async Task<int> RunAsync(HostApplicationBuilder builder, string[] args, bool recoverEvent, bool rebuildAnalytics)
     {
-        if (args is ["declare-topology"])
-        {
-            var connection = Environment.GetEnvironmentVariable("Messaging__ConnectionUri");
-            if (!Uri.TryCreate(connection, UriKind.Absolute, out var uri) ||
-                uri.Scheme is not ("amqp" or "amqps") || string.IsNullOrEmpty(uri.Host))
-            {
-                throw new InvalidOperationException("A topology operator connection is required.");
-            }
-
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            await RabbitMqTopology.DeclareAsync(connection!, deadline.Token);
-            return 0;
-        }
-
-        var recoverEvent = args is ["recover-event", ..];
-        var rebuildAnalytics = args is ["rebuild-analytics", ..];
-        var builder = Host.CreateApplicationBuilder(recoverEvent || rebuildAnalytics ? [] : args);
-        builder.Logging.AddOperationalLogs();
+        using var tracing = OperationalTracing.Start(builder.Configuration, LogService.Worker, builder.Environment.EnvironmentName);
+        builder.Logging.AddOperationalLogs(LogService.Worker, builder.Environment.EnvironmentName, builder.Configuration);
         if (recoverEvent || rebuildAnalytics)
         {
             // Reserve stdout for the restricted maintenance report. Keep diagnostics on stderr.
@@ -71,6 +74,7 @@ internal static class Program
             return await AnalyticsRebuildCommand.RunAsync(maintenanceHost.Services, args);
         }
 
+        using var metrics = TelemetryExport.StartMetrics(builder.Configuration, LogService.Worker, builder.Environment.EnvironmentName, MessagingMetrics.MeterName);
         MessagingMetrics.AddTo(builder.Services);
         builder.Services.AddHostedService<OrderExpiryWorker>();
         builder.Services.AddHostedService<RabbitMqTopologyStartup>();

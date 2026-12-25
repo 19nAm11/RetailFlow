@@ -23,6 +23,7 @@ public sealed partial class AccessPolicyTests
     {
         var (storeId, subject) = await SeedOrderCreationAsync(db, ct);
         var token = api.Token(subject);
+        using var metrics = new MessagingMetricProbe();
         using var response = await SubmitOrderAsync(api, storeId, token, ct, key: "cart-123");
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -63,6 +64,10 @@ public sealed partial class AccessPolicyTests
 
         using var conflict = await SubmitOrderAsync(api, storeId, token, ct, key: "cart-123", lastQuantity: 4);
         await AssertOrderProblemAsync(conflict, HttpStatusCode.Conflict, "idempotency-conflict", ct);
+        Assert.Equal(3, metrics.TotalSamples("retailflow.order.reservations"));
+        Assert.Equal(1d, metrics.Sum("retailflow.order.reservations", ("outcome", "reserved")));
+        Assert.Equal(1d, metrics.Sum("retailflow.order.reservations", ("outcome", "replayed")));
+        Assert.Equal(1d, metrics.Sum("retailflow.order.reservations", ("outcome", "key_conflict")));
         Assert.Equal(1, await db.Orders.CountAsync(ct));
         Assert.Equal(1, await db.OutboxEvents.CountAsync(ct));
         Assert.Equal(2, await db.InventoryMovements.CountAsync(ct));
@@ -81,10 +86,14 @@ public sealed partial class AccessPolicyTests
         {
             var (storeId, subject) = await SeedOrderCreationAsync(db, ct, fixture);
             var baseline = await ReadOrderInventoryAsync(db, ct);
+            using var metrics = new MessagingMetricProbe();
             using var rejected = await SubmitOrderAsync(api, storeId, api.Token(subject), ct, key: "unavailable-cart",
                 lastProduct: fixture == "unknown-product" ? Guid.NewGuid() : null);
 
             await AssertOrderProblemAsync(rejected, status, code, ct);
+            Assert.Equal(code == "insufficient-stock" ? 1d : 0d,
+                metrics.Sum("retailflow.order.reservations", ("outcome", "stock_rejected")));
+            Assert.Equal(0d, metrics.Sum("retailflow.order.reservations", ("outcome", "reserved")));
             await AssertNoOrderStateAsync(db, baseline, ct);
         });
 
@@ -96,6 +105,7 @@ public sealed partial class AccessPolicyTests
         db.Stores.Add(otherStore);
         await db.SaveChangesAsync(ct);
         var baseline = await ReadOrderInventoryAsync(db, ct);
+        using var metrics = new MessagingMetricProbe();
         using var denied = await SubmitOrderAsync(api, otherStore.Id, api.Token(subject), ct, key: "cross-store");
         using var unauthenticated = await SubmitOrderAsync(api, storeId, null, ct, key: "anonymous");
         using var missingKey = await SubmitOrderAsync(api, storeId, api.Token(subject), ct, key: null);
@@ -103,6 +113,7 @@ public sealed partial class AccessPolicyTests
         await AssertOrderProblemAsync(denied, HttpStatusCode.Forbidden, "forbidden", ct);
         await AssertOrderProblemAsync(unauthenticated, HttpStatusCode.Unauthorized, "authentication-required", ct);
         await AssertOrderProblemAsync(missingKey, HttpStatusCode.BadRequest, "invalid-idempotency-key", ct);
+        Assert.Equal(0, metrics.TotalSamples("retailflow.order.reservations"));
         await AssertNoOrderStateAsync(db, baseline, ct);
     });
 
@@ -171,8 +182,11 @@ public sealed partial class AccessPolicyTests
             """, ct);
 
         var token = api.Token(subject);
+        using var metrics = new MessagingMetricProbe();
         using var rejected = await SubmitOrderAsync(api, storeId, token, ct, key: "deferred-failure");
         await AssertOrderProblemAsync(rejected, HttpStatusCode.InternalServerError, "internal-error", ct);
+        Assert.Equal(1d, metrics.Sum("retailflow.order.reservations", ("outcome", "error")));
+        Assert.Equal(0d, metrics.Sum("retailflow.order.reservations", ("outcome", "reserved")));
         Assert.DoesNotContain("Injected deferred order failure", await rejected.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
         await AssertNoOrderStateAsync(db, baseline, ct);
 

@@ -28,6 +28,8 @@ internal static class EventRecoveryCommand
             return 2;
         }
 
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(EventRecoveryCommand).FullName!);
+        using var operationScope = logger.BeginScope(new LogCorrelation(Guid.NewGuid(), eventId, target.Value.ToString(), LogOperation.RecoverEvent));
         await using var scope = services.CreateAsyncScope();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try
@@ -47,7 +49,6 @@ internal static class EventRecoveryCommand
         }
         catch (Exception error)
         {
-            var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(EventRecoveryCommand).FullName!);
             logger.LogError((int)LogCode.RecoveryCommandFailed, "Recovery command failed for {EventId} on {RecoveryTarget}. Failure {FailureType}",
                 eventId, target.Value.ToString(), OperationalLogging.Classify(error));
             return 1;

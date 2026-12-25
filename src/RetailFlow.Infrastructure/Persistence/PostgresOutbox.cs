@@ -1,3 +1,4 @@
+using RetailFlow.Infrastructure.Observability;
 using System.Text.Json;
 using RetailFlow.Application.Events;
 using RetailFlow.Application.Inventory;
@@ -43,6 +44,7 @@ internal static class PostgresOutbox
             OrderId = orderId,
             EventType = eventType,
             SchemaVersion = schemaVersion,
+            TraceParent = OperationalTracing.TraceParent(System.Diagnostics.Activity.Current),
             Payload = payload.GetRawText(),
             CreatedAtUtc = occurredAtUtc,
             DispatchAfterAtUtc = occurredAtUtc

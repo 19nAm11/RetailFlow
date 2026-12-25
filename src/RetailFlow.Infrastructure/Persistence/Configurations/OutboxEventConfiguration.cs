@@ -52,6 +52,7 @@ internal sealed class OutboxEventConfiguration : IEntityTypeConfiguration<Outbox
         builder.Property(message => message.OrderId).HasColumnName("order_id");
         builder.Property(message => message.EventType).HasColumnName("event_type").HasMaxLength(64);
         builder.Property(message => message.SchemaVersion).HasColumnName("schema_version");
+        builder.Property(message => message.TraceParent).HasColumnName("trace_parent").HasMaxLength(55);
         builder.Property(message => message.Payload).HasColumnName("payload").HasColumnType("jsonb");
         builder.Property(message => message.CreatedAtUtc).HasColumnName("occurred_at").HasColumnType("timestamp with time zone");
         builder.Property(message => message.DispatchAfterAtUtc).HasColumnName("dispatch_after_at").HasColumnType("timestamp with time zone");

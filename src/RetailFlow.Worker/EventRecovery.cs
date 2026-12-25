@@ -47,7 +47,7 @@ public sealed class EventRecovery(RetailFlowDbContext db, IOptions<MessagingOpti
             throw new EventRecoveryException("approval_fingerprint_mismatch");
         }
 
-        using var scope = logger.BeginScope(new LogCorrelation(plan.CorrelationId, plan.EventId, plan.Target.ToString()));
+        using var scope = logger.BeginScope(new LogCorrelation(plan.CorrelationId, plan.EventId, plan.Target.ToString(), LogOperation.RecoverEvent));
         logger.LogWarning((int)LogCode.RecoveryStarted, "Approved event recovery started");
         try
         {
@@ -141,15 +141,20 @@ public sealed class EventRecovery(RetailFlowDbContext db, IOptions<MessagingOpti
         await using var publisher = await connection.CreateChannelAsync(new CreateChannelOptions(true, true), ct);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        using var replay = OperationalTracing.Publish(OperationalTracing.ReadHeader(delivery.BasicProperties.Headers), message.EventType);
+        replay?.SetTag("messaging.destination.name", replayExchange);
+        replay?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);
         await publisher.BasicPublishAsync(replayExchange, message.EventType, mandatory: true,
             new BasicProperties
             {
+                Headers = OperationalTracing.Headers(replay),
                 MessageId = message.EventId.ToString("D"),
                 CorrelationId = message.CorrelationId.ToString("D"),
                 Type = message.EventType,
                 ContentType = "application/json",
                 Persistent = true
             }, delivery.Body, deadline.Token);
+        replay?.SetStatus(System.Diagnostics.ActivityStatusCode.Ok);
         // If confirmation or source settlement is uncertain, the original can return. Its original event ID is preserved.
         await source.BasicAckAsync(delivery.DeliveryTag, multiple: false, ct);
     }
