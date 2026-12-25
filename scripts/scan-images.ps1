@@ -34,7 +34,8 @@ foreach ($target in $targets) {
     }
     $id = docker image inspect --format '{{.Id}}' $image
     # Keep full image configuration out of uploaded artifacts.
-    $inventory = if ($name -eq 'collector') { @('--list-all-pkgs') } else { @() }
+    $inventory = @()
+    if ($name -eq 'collector') { $inventory = @('--list-all-pkgs') }
     $json = & $Trivy image --image-src docker --scanners vuln --timeout 5m --no-progress --format json @inventory $image
     $report = ($json -join "`n") | ConvertFrom-Json
     if ($report.Metadata.ImageID -ne $id) { throw "Scanned unexpected image for $name" }
