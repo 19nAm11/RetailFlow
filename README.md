@@ -119,6 +119,8 @@ Open [Mailpit](http://127.0.0.1:8025/) using the private `%LOCALAPPDATA%/RetailF
 
 Run `pwsh -NoProfile -File scripts/local-observability.ps1 Start` and use the `Login` action privately. Append `-Observability` to the API and Worker commands above. The [local dashboard walkthrough](docs/local-observability.md) shows how to inspect an HTTP request, follow one order into both consumers, diagnose Worker failures, view metrics and stop the separate Compose project. The standard startup commands leave this profile disabled.
 
+For engineer handoff and incident response, see the [operations runbook](docs/runbook.md) and [operational readiness report](docs/operational-readiness.md).
+
 ## Verify a checkout
 
 See the [Checkpoint K security review](docs/security-review.md) for the hardening evidence and production release gaps. If you have an existing PostgreSQL Bookworm development volume, follow the [logical migration procedure](docs/local-postgresql.md#migrate-an-existing-bookworm-volume) before starting the updated stack. The [Checkpoint J acceptance report](docs/checkpoint-j-acceptance-report.md), [testing strategy](docs/testing-strategy.md) and [fault matrix](docs/fault-injection.md) document the earlier QA results and operator drills.

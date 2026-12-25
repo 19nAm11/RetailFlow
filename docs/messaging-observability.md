@@ -6,6 +6,8 @@ See [Follow one order](distributed-tracing.md#follow-one-order) for request, Pos
 
 See [API and Worker metrics](metrics.md) for OTLP export, request and order outcomes, the stock conflict rate, and background job timing.
 
+See [RabbitMQ operations](rabbitmq-operations.md) to enable broker-native queue, consumer, and connection metrics and correlate them with the outbox.
+
 ## Watch a demo
 
 Use the existing [Worker setup](local-rabbitmq.md) to start RetailFlow. In another terminal, use the `dotnet-counters` diagnostic tool to locate the Worker process and view its live meter. Select the Worker PID from the first command. [Microsoft dotnet-counters documentation](https://learn.microsoft.com/dotnet/core/diagnostics/dotnet-counters)

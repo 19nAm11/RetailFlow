@@ -21,6 +21,8 @@ The default host ports are `5672` for AMQP and `15672` for management. If either
 
 ## Verify startup
 
+For Prometheus queue, consumer, and connection metrics, see the [optional RabbitMQ monitoring setup](rabbitmq-operations.md).
+
 Expect `healthy` in Compose, a `True` result from the host AMQP port check, and permissions for `retailflow_dev` on the `retailflow` virtual host. Substitute your configured username if you changed it. [RabbitMQ health checks](https://www.rabbitmq.com/docs/monitoring)
 
 ```powershell
