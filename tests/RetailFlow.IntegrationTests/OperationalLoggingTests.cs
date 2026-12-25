@@ -14,10 +14,10 @@ using Xunit;
 namespace RetailFlow.IntegrationTests;
 
 // Capture the actual formatter without redirecting process-wide stdout in parallel tests.
-internal sealed class OperationalCapture : ILoggerProvider, ISupportExternalScope
+internal sealed class OperationalCapture(LogService service = LogService.Api, string environment = "Production") : ILoggerProvider, ISupportExternalScope
 {
     private IExternalScopeProvider? scopes;
-    private readonly OperationalJsonFormatter formatter = new();
+    private readonly OperationalJsonFormatter formatter = new(new LogIdentity(service, environment));
     private readonly ConcurrentQueue<string> lines = new();
     public IEnumerable<JsonElement> Records => lines.Select(line => JsonSerializer.Deserialize<JsonElement>(line));
     public void SetScopeProvider(IExternalScopeProvider provider) => scopes = provider;
@@ -79,31 +79,82 @@ public sealed partial class ApiErrorTests
             row.GetProperty("CorrelationId").GetString() == id);
         Assert.Equal("/api/v1/test-throw", request.GetProperty("Route").GetString());
         Assert.Equal(500, request.GetProperty("StatusCode").GetInt32());
+        Assert.Equal("RetailFlow.Api", request.GetProperty("ServiceName").GetString());
+        Assert.Equal("HttpRequest", request.GetProperty("Operation").GetString());
+        var trace = request.GetProperty("TraceId").GetString();
+        Assert.Matches("^[0-9a-f]{32}$", trace);
         Assert.Contains(capture.Records, row => row.GetProperty("Event").GetString() == "RequestFailed" &&
+            row.GetProperty("TraceId").GetString() == trace &&
             row.GetProperty("CorrelationId").GetString() == id);
+    }
+
+    [Fact]
+    public async Task OperationalLogsRestoreBatchContextAfterEachDelivery()
+    {
+        var capture = new OperationalCapture(LogService.Worker, "Staging");
+        using var factory = LoggerFactory.Create(builder => builder.AddProvider(capture));
+        var logger = factory.CreateLogger("RetailFlow.Worker.OutboxWorker");
+        var batch = Guid.NewGuid();
+        var message = Guid.NewGuid();
+        var correlation = Guid.NewGuid();
+        using (logger.BeginScope(new LogCorrelation(batch, Operation: LogOperation.DispatchOutbox)))
+        {
+            logger.LogWarning("Before delivery");
+            using (logger.BeginScope(new LogCorrelation(correlation, message, Operation: LogOperation.ConsumeEvent)))
+            {
+                await Task.Yield();
+                logger.LogWarning("During delivery");
+            }
+            logger.LogWarning("After delivery");
+        }
+        logger.LogWarning("Outside batch");
+
+        var rows = capture.Records.ToArray();
+        Assert.Equal(4, rows.Length);
+        Assert.Equal(batch, rows[0].GetProperty("CorrelationId").GetGuid());
+        Assert.Equal(correlation, rows[1].GetProperty("CorrelationId").GetGuid());
+        Assert.Equal(message, rows[1].GetProperty("EventId").GetGuid());
+        Assert.Equal("ConsumeEvent", rows[1].GetProperty("Operation").GetString());
+        Assert.Equal(batch, rows[2].GetProperty("CorrelationId").GetGuid());
+        Assert.Equal(rows[0].GetProperty("TraceId").GetString(), rows[2].GetProperty("TraceId").GetString());
+        Assert.Equal("DispatchOutbox", rows[2].GetProperty("Operation").GetString());
+        Assert.False(rows[2].TryGetProperty("EventId", out _));
+        Assert.False(rows[3].TryGetProperty("EventId", out _));
+        Assert.DoesNotContain(rows[3].GetProperty("CorrelationId").GetGuid(), new[] { Guid.Empty, batch, correlation });
+        Assert.Equal("Staging", rows[3].GetProperty("Environment").GetString());
     }
 
     [Fact]
     public void OperationalLogsDiscardAmbientScopesUnknownFieldsAndNestedExceptions()
     {
         const string marker = "synthetic-private-marker";
-        var capture = new OperationalCapture();
+        var capture = new OperationalCapture(LogService.Worker, marker);
         using var factory = LoggerFactory.Create(builder => builder.AddProvider(capture));
         var logger = factory.CreateLogger("RetailFlow.Worker.OutboxWorker");
         var eventId = Guid.NewGuid();
         var correlation = Guid.NewGuid();
-        using var trusted = logger.BeginScope(new LogCorrelation(correlation));
+        using var activity = new System.Diagnostics.Activity(marker).SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        activity.AddBaggage("private", marker);
+        using var trusted = logger.BeginScope(new LogCorrelation(correlation, Operation: LogOperation.DispatchOutbox));
         using var ambient = logger.BeginScope(new Dictionary<string, object> { ["Authorization"] = marker, ["CorrelationId"] = marker });
         var error = new IOException(marker, new Exception("inner-" + marker));
         logger.LogWarning((int)LogCode.DeliveryFailed, error,
-            "Delivery {EventId} of type {EventType} on {Queue} failed with {ErrorCode}, private {Body} {Route}",
-            eventId, marker, marker, "broker_unavailable", marker, marker);
+            "Delivery {EventId} of type {EventType} on {Queue} failed with {ErrorCode}, private {Body} {Route} {Operation} {ServiceName} {Environment} {TraceId}",
+            eventId, marker, marker, "broker_unavailable", marker, marker, marker, marker, marker, marker);
         factory.CreateLogger("Microsoft.EntityFrameworkCore.Database.Command").LogError(error,
             "SQL {Sql} {ConnectionString}", marker, marker);
         factory.CreateLogger(marker).LogError(new EventId(1, marker), "Credential {Credential}", marker);
 
         capture.AssertAbsent(marker);
         var delivery = Assert.Single(capture.Records, row => row.GetProperty("Event").GetString() == "DeliveryFailed");
+        Assert.All(capture.Records, row =>
+        {
+            Assert.Equal("RetailFlow.Worker", row.GetProperty("ServiceName").GetString());
+            Assert.Equal("Other", row.GetProperty("Environment").GetString());
+            Assert.Equal("DispatchOutbox", row.GetProperty("Operation").GetString());
+            Assert.Equal(activity.TraceId.ToHexString(), row.GetProperty("TraceId").GetString());
+            Assert.Equal(correlation, row.GetProperty("CorrelationId").GetGuid());
+        });
         Assert.Equal(eventId, delivery.GetProperty("EventId").GetGuid());
         Assert.Equal(correlation, delivery.GetProperty("CorrelationId").GetGuid());
         Assert.Equal("broker_unavailable", delivery.GetProperty("ErrorCode").GetString());

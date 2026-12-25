@@ -87,6 +87,7 @@ public sealed class OutboxWorkerTests(PostgreSqlTestDatabase database)
             }
 
             Assert.Equal(1d, metrics.Sum("retailflow.outbox.published"));
+            Assert.True(metrics.Last("retailflow.job.duration", ("job", "outbox.dispatch")) >= 0);
         });
     }
 
@@ -156,8 +157,11 @@ public sealed class OutboxWorkerTests(PostgreSqlTestDatabase database)
             try
             {
                 await WaitForMetricsAsync(() => metrics.Last("retailflow.messaging.sample.available", ("source", "postgres")) == 1 &&
-                    metrics.Last("retailflow.messaging.sample.available", ("source", "rabbitmq")) == 1);
+                    metrics.Last("retailflow.messaging.sample.available", ("source", "rabbitmq")) == 1 &&
+                    metrics.Last("retailflow.job.duration", ("job", "messaging.sample")) >= 0);
                 Assert.Equal(2d, metrics.Last("retailflow.outbox.unpublished"));
+                Assert.Equal(1d, metrics.Last("retailflow.outbox.pending"));
+                Assert.True(metrics.Last("retailflow.job.duration", ("job", "messaging.sample")) >= 0);
                 Assert.Equal(1d, metrics.Last("retailflow.outbox.quarantined"));
                 Assert.Equal(1d, metrics.Last("retailflow.outbox.backlog.active"));
                 Assert.True(metrics.Last("retailflow.outbox.oldest_unpublished.age") >= 120);
@@ -170,6 +174,7 @@ public sealed class OutboxWorkerTests(PostgreSqlTestDatabase database)
                 await WaitForMetricsAsync(() => metrics.Last("retailflow.outbox.backlog.active") == 0 &&
                     metrics.Last("retailflow.consumer.dead_letter.ready", ("queue", RabbitMqTopology.AuditDeadLetterQueue)) == 0);
                 Assert.Equal(1d, metrics.Last("retailflow.outbox.unpublished"));
+                Assert.Equal(0d, metrics.Last("retailflow.outbox.pending"));
                 Assert.Equal(1d, metrics.Last("retailflow.outbox.quarantined"));
                 Assert.Equal(0d, metrics.Last("retailflow.outbox.oldest_pending.age"));
                 Assert.True(metrics.Last("retailflow.outbox.oldest_unpublished.age") >= 120);

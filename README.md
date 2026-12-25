@@ -115,6 +115,10 @@ pwsh -NoProfile -File scripts/local-auth.ps1 Invite -Username invite-visitor
 
 Open [Mailpit](http://127.0.0.1:8025/) using the private `%LOCALAPPDATA%/RetailFlow/local-auth/mailpit-auth` file. Complete the emailed actions at Keycloak and return to [registration](https://localhost:5173/register) to sign in. The account remains pending until an MFA-authorized administrator [assigns a store role](docs/checkpoint-i-plus/registration-design.md#enrollment-lifecycle). Use **Check access** after approval. Settings shows current roles and links to the provider for profile and password changes. Keep the development inbox private.
 
+### Optional observability
+
+Run `pwsh -NoProfile -File scripts/local-observability.ps1 Start` and use the `Login` action privately. Append `-Observability` to the API and Worker commands above. The [local dashboard walkthrough](docs/local-observability.md) shows how to inspect an HTTP request, follow one order into both consumers, diagnose Worker failures, view metrics and stop the separate Compose project. The standard startup commands leave this profile disabled.
+
 ## Verify a checkout
 
 See the [Checkpoint K security review](docs/security-review.md) for the hardening evidence and production release gaps. If you have an existing PostgreSQL Bookworm development volume, follow the [logical migration procedure](docs/local-postgresql.md#migrate-an-existing-bookworm-volume) before starting the updated stack. The [Checkpoint J acceptance report](docs/checkpoint-j-acceptance-report.md), [testing strategy](docs/testing-strategy.md) and [fault matrix](docs/fault-injection.md) document the earlier QA results and operator drills.

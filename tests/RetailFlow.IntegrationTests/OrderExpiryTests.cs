@@ -17,6 +17,7 @@ using RetailFlow.Infrastructure.Configuration;
 using RetailFlow.Infrastructure.Persistence;
 using RetailFlow.Infrastructure.Persistence.Entities;
 using RetailFlow.Worker;
+using RetailFlow.Infrastructure.Observability;
 using Xunit;
 
 namespace RetailFlow.IntegrationTests;
@@ -102,6 +103,7 @@ public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database, Xu
             """, ct);
 
         var clock = new DatabaseClock { UtcNow = Deadline };
+        using var metrics = new MessagingMetricProbe();
         using var host = CreateExpiryHost(db, clock);
         var timedOptions = new DbContextOptionsBuilder<RetailFlowDbContext>(options).AddInterceptors(clock).Options;
         await using var readDb = new RetailFlowDbContext(timedOptions);
@@ -114,9 +116,12 @@ public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database, Xu
         try
         {
             await WaitForExpiryAsync(db, due[1].OrderId, ct);
+            Assert.True(metrics.Last("retailflow.job.duration", ("job", "orders.expire")) >= 0);
             var capture = host.Services.GetRequiredService<OperationalCapture>();
             capture.AssertAbsent("Injected expiry commit failure", "tr_fail_test_expiry");
             Assert.Contains(capture.Records, row => row.GetProperty("Event").GetString() == "OrderExpiryFailed" &&
+                row.GetProperty("ServiceName").GetString() == "RetailFlow.Worker" &&
+                row.GetProperty("Operation").GetString() == "ExpireOrders" &&
                 row.GetProperty("OrderId").GetGuid() == due[0].OrderId &&
                 row.GetProperty("FailureType").GetString() == "Database" && row.GetProperty("Retryable").GetBoolean());
             Assert.Equal(new[] { 2, 3 }, await ReadReservedAsync(db, ct));
@@ -127,6 +132,7 @@ public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database, Xu
 
             await db.Database.ExecuteSqlRawAsync("DROP TRIGGER tr_fail_test_expiry ON retailflow.outbox_events", ct);
             await WaitForExpiryAsync(db, due[0].OrderId, ct);
+
         }
         finally
         {
@@ -257,6 +263,7 @@ public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database, Xu
 
             Volatile.Write(ref rejectFirst, 0);
             await WaitForExpiryAsync(db, due[0].OrderId, ct);
+
             Assert.Equal(new[] { 0, 0 }, await ReadReservedAsync(db, ct));
             Assert.Equal(2, await db.OutboxEvents.CountAsync(row => row.EventType == OrderExpired.EventType, ct));
         }
@@ -378,8 +385,9 @@ public sealed partial class OrderExpiryTests(PostgreSqlTestDatabase database, Xu
         builder.Services.AddRetailFlowPersistence();
         builder.Services.AddSingleton(eventJson);
         builder.Services.ConfigureDbContext<RetailFlowDbContext>(configured => configured.AddInterceptors(interceptors));
+        MessagingMetrics.AddTo(builder.Services);
         builder.Services.AddHostedService<OrderExpiryWorker>();
-        var capture = new OperationalCapture();
+        var capture = new OperationalCapture(LogService.Worker);
         builder.Services.AddSingleton(capture);
         builder.Logging.AddProvider(capture);
         return builder.Build();

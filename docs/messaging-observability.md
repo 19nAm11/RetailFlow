@@ -2,6 +2,10 @@
 
 The Worker emits structured JSON logs with UTC timestamps and publishes the `RetailFlow.Messaging` .NET meter. A read-only monitor samples PostgreSQL and RabbitMQ immediately and every 15 seconds. The probes run independently with a five-second cancellation budget. If a probe fails, its data gauges stop reporting and the availability gauge drops to `0`. The Worker logs the outage and recovery as state changes. Enable debug logging for `RetailFlow.Worker.MessagingMonitor` to see every sample.
 
+See [Follow one order](distributed-tracing.md#follow-one-order) for request, PostgreSQL, outbox and RabbitMQ spans and their relationship to the existing metrics.
+
+See [API and Worker metrics](metrics.md) for OTLP export, request and order outcomes, the stock conflict rate, and background job timing.
+
 ## Watch a demo
 
 Use the existing [Worker setup](local-rabbitmq.md) to start RetailFlow. In another terminal, use the `dotnet-counters` diagnostic tool to locate the Worker process and view its live meter. Select the Worker PID from the first command. [Microsoft dotnet-counters documentation](https://learn.microsoft.com/dotnet/core/diagnostics/dotnet-counters)
@@ -16,6 +20,8 @@ For a dashboard, collect the `RetailFlow.Messaging` meter with your metrics coll
 | Metric | Meaning | Labels |
 | --- | --- | --- |
 | `retailflow.outbox.unpublished` | All rows without a publication timestamp, including claimed, delayed, and quarantined rows. | None |
+| `retailflow.outbox.pending` | Unpublished events outside quarantine, including delayed and claimed rows. | None |
+| `retailflow.job.duration` | Histogram of seconds per dispatch batch, expiry scan or messaging sample, excluding idle delay. | `job` |
 | `retailflow.outbox.quarantined` | Unpublished rows requiring operator action. | None |
 | `retailflow.outbox.oldest_unpublished.age` | Age in seconds of the oldest unpublished event, including quarantine. Zero when empty. | None |
 | `retailflow.outbox.oldest_pending.age` | Age in seconds of the oldest unpublished event outside quarantine. Zero when empty. | None |

@@ -13,7 +13,7 @@ internal sealed class MessagingMetricProbe : IDisposable
     {
         _listener.InstrumentPublished = (instrument, listener) =>
         {
-            if (instrument.Meter.Name == MessagingMetrics.MeterName)
+            if (instrument.Meter.Name is MessagingMetrics.MeterName or "RetailFlow.Api")
             {
                 listener.EnableMeasurementEvents(instrument);
             }
@@ -22,6 +22,10 @@ internal sealed class MessagingMetricProbe : IDisposable
         _listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) => Record(instrument, value, tags));
         _listener.Start();
     }
+
+    public int TotalSamples(string name) => _samples.Count(sample => sample.Name == name);
+
+    public int Count(string name, params (string Key, string Value)[] labels) => Read(name, labels).Count();
 
     public double Sum(string name, params (string Key, string Value)[] labels) => Read(name, labels).Sum(sample => sample.Value);
 

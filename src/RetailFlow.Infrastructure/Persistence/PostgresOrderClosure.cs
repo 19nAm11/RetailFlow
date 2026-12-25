@@ -17,7 +17,8 @@ public enum OrderClosureOutcome
     DeadlineReached,
     NotDue,
     InsufficientStock,
-    ReservationConflict
+    ReservationConflict,
+    AlreadyConfirmed
 }
 
 public sealed record OrderExpiryCandidate(Guid OrderId, Guid StoreId, DateTime ExpiresAtUtc);
@@ -28,7 +29,15 @@ public sealed class PostgresOrderClosure(RetailFlowDbContext readDb, DbContextOp
     private const string ExpiryWorkerName = "order-expiry";
 
     /// <summary>Confirms an order for an already authorized actor and store.</summary>
-    public Task<OrderClosureOutcome> ConfirmAsync(Guid actorId, Guid storeId, Guid orderId, Guid correlationId,
+    public async Task<OrderClosureOutcome> ConfirmAsync(Guid actorId, Guid storeId, Guid orderId, Guid correlationId,
+        CancellationToken cancellationToken)
+    {
+        var result = await ConfirmWithReplayAsync(actorId, storeId, orderId, correlationId, cancellationToken);
+        return result == OrderClosureOutcome.AlreadyConfirmed ? OrderClosureOutcome.Closed : result;
+    }
+
+    // Preserve idempotent success for existing callers while distinguishing a newly committed transition.
+    public Task<OrderClosureOutcome> ConfirmWithReplayAsync(Guid actorId, Guid storeId, Guid orderId, Guid correlationId,
         CancellationToken cancellationToken) =>
         CloseAsync(actorId, storeId, orderId, correlationId, OrderStatus.Confirmed, cancellationToken);
 
@@ -96,7 +105,7 @@ public sealed class PostgresOrderClosure(RetailFlowDbContext readDb, DbContextOp
 
         if (order.Status == target)
         {
-            return OrderClosureOutcome.Closed;
+            return target == OrderStatus.Confirmed ? OrderClosureOutcome.AlreadyConfirmed : OrderClosureOutcome.Closed;
         }
 
         if (order.Status != OrderStatus.Reserved)

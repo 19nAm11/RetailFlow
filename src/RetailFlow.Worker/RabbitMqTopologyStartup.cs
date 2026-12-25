@@ -15,6 +15,7 @@ public sealed class RabbitMqTopologyStartup(IOptions<MessagingOptions> options, 
     {
         while (!stoppingToken.IsCancellationRequested)
         {
+            using var operationScope = logger.BeginScope(new LogCorrelation(Guid.NewGuid(), Operation: LogOperation.VerifyTopology));
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             attempt.CancelAfter(TimeSpan.FromSeconds(15));
             try

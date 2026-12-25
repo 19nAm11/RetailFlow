@@ -14,9 +14,14 @@ using RetailFlow.Infrastructure.Configuration;
 using RetailFlow.Infrastructure.Observability;
 using RetailFlow.Infrastructure.Persistence;
 
+string? hostEnvironment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT")
+    ?? Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
 try
 {
     var builder = WebApplication.CreateBuilder(args);
+    hostEnvironment = builder.Environment.EnvironmentName;
+    using var metrics = TelemetryExport.StartMetrics(builder.Configuration, LogService.Api, hostEnvironment, ApiMetrics.MeterName);
+    using var tracing = OperationalTracing.Start(builder.Configuration, LogService.Api, hostEnvironment);
     builder.Services.AddRetailFlowApiOptions(builder.Configuration);
     builder.Services.AddRetailFlowPersistence();
     builder.Services.AddScoped<CreateProduct>();
@@ -78,7 +83,7 @@ try
 // Hosted test runners and EF tooling own the entry point and must observe startup exceptions.
 catch (Exception error) when (System.Reflection.Assembly.GetEntryAssembly() == typeof(Program).Assembly)
 {
-    return OperationalLogging.HostFailed(error);
+    return OperationalLogging.HostFailed(error, LogService.Api, hostEnvironment);
 }
 
 public partial class Program

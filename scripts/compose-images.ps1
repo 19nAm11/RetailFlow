@@ -10,8 +10,16 @@ function Get-RetailFlowImages {
             $images.Add($Matches[2], $Matches[1])
         }
     }
-    foreach ($key in 'postgres','rabbitmq','redis','keycloak','mailpit') {
+    foreach ($key in 'postgres','rabbitmq','redis','keycloak','mailpit','dashboard') {
         if (!$images.ContainsKey($key)) { throw "Missing image for $key" }
     }
+    $collector = @(Get-Content (Join-Path $PSScriptRoot '../deploy/observability/Dockerfile') |
+        Where-Object { $_ -match '^\s*FROM\b' })
+    if ($collector.Count -ne 2 -or
+        $collector[0] -cnotmatch '^FROM otel/opentelemetry-collector:[\w.-]+@sha256:[a-f0-9]{64} AS upstream$' -or
+        $collector[1] -cnotmatch '^FROM alpine:[\w.-]+@sha256:[a-f0-9]{64}$') {
+        throw 'Expected digest-pinned upstream Collector and Alpine stages.'
+    }
+    $images.Add('collector-base', $collector[1].Substring(5))
     return $images
 }

@@ -107,7 +107,7 @@ internal sealed class StoreProductCache(IOptions<RedisOptions> options, ILogger<
         }
         catch (Exception error) when (IsCacheFailure(error) || error is OperationCanceledException && !ct.IsCancellationRequested)
         {
-            logger.LogDebug((int)LogCode.CacheOperationFailed, "Catalog cache {Operation} failed with {FailureType}", operation, OperationalLogging.Classify(error));
+            logger.LogDebug((int)LogCode.CacheOperationFailed, "Catalog cache {CacheOperation} failed with {FailureType}", operation, OperationalLogging.Classify(error));
         }
 
         ct.ThrowIfCancellationRequested();

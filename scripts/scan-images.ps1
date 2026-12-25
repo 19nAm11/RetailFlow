@@ -17,11 +17,15 @@ foreach ($folder in 'deploy','frontend') {
 foreach ($pair in (Get-RetailFlowImages).GetEnumerator()) {
     $targets += @{ name = $pair.Key; kind = 'development'; image = $pair.Value }
 }
+$collectorImage = 'retailflow-collector:candidate'
+docker build --tag $collectorImage "$root/deploy/observability"
+if ($LASTEXITCODE -ne 0) { throw 'Collector image build failed.' }
+$targets += @{ name = 'collector'; kind = 'development'; image = $collectorImage }
 $blocked = @()
 foreach ($target in $targets) {
     $name = $target.name
     $image = $target.image
-    if ($target.kind -ne 'runtime') {
+    if ($target.kind -ne 'runtime' -and $name -ne 'collector') {
         if ($image -cnotmatch '@sha256:[0-9a-f]{64}$') { throw "Unpinned $name" }
         docker pull --quiet $image | Out-Null
     } else {
@@ -30,9 +34,16 @@ foreach ($target in $targets) {
     }
     $id = docker image inspect --format '{{.Id}}' $image
     # Keep full image configuration out of uploaded artifacts.
-    $json = & $Trivy image --image-src docker --scanners vuln --timeout 5m --no-progress --format json $image
+    $inventory = @()
+    if ($name -eq 'collector') { $inventory = @('--list-all-pkgs') }
+    $json = & $Trivy image --image-src docker --scanners vuln --timeout 5m --no-progress --format json @inventory $image
     $report = ($json -join "`n") | ConvertFrom-Json
     if ($report.Metadata.ImageID -ne $id) { throw "Scanned unexpected image for $name" }
+    if ($name -eq 'collector' -and !($report.Results | Where-Object {
+        $_.Class -eq 'lang-pkgs' -and $_.Type -eq 'gobinary' -and $_.Target.TrimStart('/') -eq 'otelcol'
+    })) {
+        throw 'Missing Collector binary scan.'
+    }
     $result = Get-ImageAssessment $name $target.kind $report
     $result.reference = $image
     $result.scannedUtc = [datetime]::UtcNow.ToString('o')

@@ -33,7 +33,16 @@ public sealed class MessagingMonitor(IServiceScopeFactory scopes, IOptions<Messa
         {
             do
             {
-                await Task.WhenAll(SampleOutboxAsync(stoppingToken), SampleDeadLettersAsync(stoppingToken));
+                using var operationScope = logger.BeginScope(new LogCorrelation(Guid.NewGuid(), Operation: LogOperation.SampleMessaging));
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                try
+                {
+                    await Task.WhenAll(SampleOutboxAsync(stoppingToken), SampleDeadLettersAsync(stoppingToken));
+                }
+                finally
+                {
+                    metrics.RecordJob("messaging.sample", started);
+                }
             }
             while (await timer.WaitForNextTickAsync(stoppingToken));
         }

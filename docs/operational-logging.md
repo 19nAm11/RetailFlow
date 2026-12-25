@@ -1,5 +1,7 @@
 # Operational logging and audit privacy
 
+For the optional loopback Collector and Aspire dashboard, see the [local observability walkthrough](local-observability.md).
+
 ## Scope and findings
 
 The review covered the ASP.NET Core API, Worker, exception and validation responses, application metrics, PostgreSQL audit writers, frontend logging, browser test artifacts and the static Nginx example. It found exposure paths. The review did not establish that a live credential had been disclosed.
@@ -8,6 +10,23 @@ The review covered the ASP.NET Core API, Worker, exception and validation respon
 - The old JSON console included ambient scopes. A safe message alone could still carry raw request paths or identities through scope fields. The [shared formatter](../src/RetailFlow.Infrastructure/Observability/OperationalLogging.cs) replaces default providers, ignores untyped scopes, and never renders the message, exception, category, original format, or arbitrary object values. New application events need a [registered code](../src/RetailFlow.Infrastructure/Observability/LogCode.cs) and approved field names and types. Unknown strings are omitted or classified as unknown.
 - Catalog and store writes previously logged SKU, store code and actor. Maintenance logs included operator, reviewer, ticket, database and broker metadata. These fields were removed from routine telemetry. Database audit history and approval checks remain intact.
 - The static web server previously recorded paths including identifiers. Its access records now contain only GET, HEAD or OTHER, HTTP status and response bytes. Nginx error diagnostics are a separate, restricted channel. Browser traces, video and screenshots are off in both Playwright configurations. Treat test failure snapshots, reports and command output as restricted even without trace archives.
+
+## Reading API and Worker logs
+
+Both hosts emit one JSON object per application log line. Parse stdout and stderr as separate streams. A fatal host error writes a classified `HostFailed` record on stderr and exits with code 1. Preserve the restricted command output boundaries below for manual recovery and rebuild jobs.
+
+| Field | Meaning |
+| --- | --- |
+| `Timestamp`, `LogLevel` | UTC time and .NET severity. |
+| `ServiceName`, `Environment` | `RetailFlow.Api` or `RetailFlow.Worker` and a known host environment. Custom environment names map to `Other` to avoid exposing private configuration. |
+| `Operation` | The current request, job or delivery, such as `HttpRequest`, `ExpireOrders`, `DispatchOutbox` or `ConsumeEvent`. Unscoped diagnostics use the event name. Cache diagnostics carry the bounded action separately in `CacheOperation`. |
+| `Event`, `Code` | Stable [application event](../src/RetailFlow.Infrastructure/Observability/LogCode.cs) and integer code, or a broad framework source and its numeric ID. |
+| `TraceId` | 32 hex digits from the active W3C activity or a generated trace ID. A typed scope keeps the value stable across asynchronous work. Incoming trace context can influence this field. Never use it for authentication. |
+| `CorrelationId` | Server-issued request UUID or a correlation UUID associated with the current event or worker operation. Unscoped startup and framework records get individual fallback IDs. |
+
+Start with the response's `X-Correlation-ID`. Find the matching API request and business event, then filter Worker records by `CorrelationId`. Use `EventId` to distinguish individual outbox events, publication retries and consumer outcomes. With tracing enabled, the outbox retains the W3C trace parent and RabbitMQ carries it to both consumers. Trace IDs can change for legacy rows, missing parents and uninstrumented deployments. A malformed message may lack a usable ID, in which case a local correlation ID only identifies that delivery attempt. Independent polls and batches start fresh scopes.
+
+Order creation and idempotent replay have separate event codes. Confirmation, cancellation, expiry and inventory adjustments include the relevant order or movement ID and store ID. Use the database for authoritative business counts. A request can fail after a write commits, and retry or replay logs can describe the same work multiple times.
 
 ## Retained operational fields
 
@@ -36,7 +55,7 @@ Restrict production telemetry to on-call operators and security responders. Limi
 
 ## Tracing and deployment checks
 
-No application OpenTelemetry exporter is configured here. The Worker [meter](messaging-observability.md) uses bounded labels. Framework activities, automatic agents, ingress, OIDC provider, PostgreSQL and broker diagnostics can emit data independently of the console formatter. Configure those sinks separately. Allow only route templates, status, timing, approved IDs and bounded results. Drop raw URLs, headers, query text, baggage, claims, SQL, parameters, messaging bodies, exception messages and stacks before export. Sample only after applying the field policy. Keep IDs out of metric labels.
+The API and Worker support opt-in [OpenTelemetry tracing](distributed-tracing.md) through a shared allowlisted source. The Worker [meter](messaging-observability.md) uses bounded labels. Framework activities, automatic agents, ingress, OIDC provider, PostgreSQL and broker diagnostics can emit data independently of the console formatter. Configure those sinks separately. Allow only route templates, status, timing, approved IDs and bounded results. Drop raw URLs, headers, query text, baggage, claims, SQL, parameters, messaging bodies, exception messages and stacks before export. Sample only after applying the field policy. Keep IDs out of metric labels.
 
 Run the following from the repository root with the .NET SDK, PowerShell 7.3+ and Docker. Clear external test service overrides and use only disposable fixtures.
 
@@ -46,7 +65,7 @@ pwsh -NoProfile -File tests/ci/operational-logging.tests.ps1
 dotnet test tests/RetailFlow.IntegrationTests -c Release --no-build --filter "FullyQualifiedName~OperationalLogs|FullyQualifiedName~JwtAuthenticationTests|FullyQualifiedName~ConfigurationStartupTests|FullyQualifiedName~OrderExpiryTests|FullyQualifiedName~UserProvisioningTests|FullyQualifiedName~OrderCommitsWhileRabbitMqIsStopped"
 ```
 
-The process check starts loopback-only hosts with synthetic secrets and unreachable dependencies. It checks stdout and stderr, including startup failures, broker and database errors. [Formatter tests](../tests/RetailFlow.IntegrationTests/OperationalLoggingTests.cs) cover unmatched paths, query strings, bodies, cookies, keys, nested exceptions, spoofed scopes and unexpected fields. The [broker outage test](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.BrokerOutage.cs) compares server correlation and event IDs across the request, dispatch, consumer acknowledgements and database receipts.
+The backend CI job runs the process check after the Release build. It parses the JSON envelope, checks both service identities, verifies nonempty IDs and operation names, and checks fatal error classifications. The process check starts loopback-only hosts with synthetic secrets and unreachable dependencies. It checks stdout and stderr, including startup failures, broker and database errors. [Formatter tests](../tests/RetailFlow.IntegrationTests/OperationalLoggingTests.cs) cover unmatched paths, query strings, bodies, cookies, keys, nested exceptions, spoofed scopes and unexpected fields. The [broker outage test](../tests/RetailFlow.IntegrationTests/AccessPolicyTests.BrokerOutage.cs) compares server correlation and event IDs across the request, dispatch, consumer acknowledgements and database receipts.
 
 For each deployed environment, send distinct fictional markers through invalid sign-in, callback query strings, bad JSON, an unknown path and a controlled dependency failure in staging. Search access and error logs, spans, collector queues, exported records, alerts and job artifacts privately. Require zero marker hits. Use a valid fictional order to verify correlation across all stages. Record only counts and redacted evidence. Verify access denial for an unapproved reader, collector expiry and audit retention separately. If a real secret is found, restrict the sink and follow [incident response](secret-management.md#accidental-exposure).
 

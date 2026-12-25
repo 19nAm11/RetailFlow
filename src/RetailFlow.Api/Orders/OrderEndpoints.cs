@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using RetailFlow.Api.Authentication;
 using RetailFlow.Api.Http;
 using RetailFlow.Application.Orders;
+using RetailFlow.Infrastructure.Observability;
 using RetailFlow.Infrastructure.Persistence;
 
 namespace RetailFlow.Api.Orders;
@@ -105,15 +106,15 @@ internal static class OrderEndpoints
     }
 
     private static Task<IResult> ConfirmAsync(Guid id, HttpContext http, IAuthorizationService authorization,
-        PostgresOrderClosure closure, StoreReadQueries reads, CancellationToken cancellationToken) =>
-        CloseAsync(id, http, authorization, closure, reads, confirming: true, cancellationToken);
+        PostgresOrderClosure closure, StoreReadQueries reads, ILogger<PostgresOrderClosure> logger, ApiMetrics metrics, CancellationToken cancellationToken) =>
+        CloseAsync(id, http, authorization, closure, reads, logger, metrics, confirming: true, cancellationToken);
 
     private static Task<IResult> CancelAsync(Guid id, HttpContext http, IAuthorizationService authorization,
-        PostgresOrderClosure closure, StoreReadQueries reads, CancellationToken cancellationToken) =>
-        CloseAsync(id, http, authorization, closure, reads, confirming: false, cancellationToken);
+        PostgresOrderClosure closure, StoreReadQueries reads, ILogger<PostgresOrderClosure> logger, ApiMetrics metrics, CancellationToken cancellationToken) =>
+        CloseAsync(id, http, authorization, closure, reads, logger, metrics, confirming: false, cancellationToken);
 
     private static async Task<IResult> CloseAsync(Guid id, HttpContext http, IAuthorizationService authorization,
-        PostgresOrderClosure closure, StoreReadQueries reads, bool confirming, CancellationToken cancellationToken)
+        PostgresOrderClosure closure, StoreReadQueries reads, ILogger<PostgresOrderClosure> logger, ApiMetrics metrics, bool confirming, CancellationToken cancellationToken)
     {
         http.Response.Headers.CacheControl = "no-store";
         var storeId = await reads.GetVisibleOrderStoreIdAsync(ApplicationAuthorization.GetAccess(http), id, cancellationToken);
@@ -130,12 +131,37 @@ internal static class OrderEndpoints
 
         var actorId = ApplicationAuthorization.GetActorId(http);
         var correlationId = Guid.Parse(http.TraceIdentifier);
-        var outcome = confirming
-            ? await closure.ConfirmAsync(actorId, store, id, correlationId, cancellationToken)
-            : await closure.CancelAsync(actorId, store, id, correlationId, cancellationToken);
+        OrderClosureOutcome outcome;
+        if (confirming)
+        {
+            try
+            {
+                outcome = await closure.ConfirmWithReplayAsync(actorId, store, id, correlationId, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                metrics.Confirmation("aborted");
+                throw;
+            }
+            catch
+            {
+                metrics.Confirmation("error");
+                throw;
+            }
+            metrics.Confirmation(outcome);
+        }
+        else
+        {
+            outcome = await closure.CancelAsync(actorId, store, id, correlationId, cancellationToken);
+        }
+        if (outcome == OrderClosureOutcome.Closed)
+        {
+            logger.LogInformation((int)(confirming ? LogCode.OrderConfirmed : LogCode.OrderCancelled),
+                "Order {OrderId} at store {StoreId}", id, store);
+        }
         return outcome switch
         {
-            OrderClosureOutcome.Closed => TypedResults.Ok(await reads.GetOrderAsync(store, id, cancellationToken)
+            OrderClosureOutcome.Closed or OrderClosureOutcome.AlreadyConfirmed => TypedResults.Ok(await reads.GetOrderAsync(store, id, cancellationToken)
                 ?? throw new InvalidOperationException("The closed order could not be loaded.")),
             OrderClosureOutcome.NotFound => TypedResults.NotFound(),
             OrderClosureOutcome.StoreUnavailable => TypedResults.Forbid(),
@@ -150,7 +176,7 @@ internal static class OrderEndpoints
     }
 
     private static async Task<IResult> CreateAsync(CreateOrderRequest request, HttpContext http, IAuthorizationService authorization,
-        PostgresOrderCreation creation, StoreReadQueries reads, LinkGenerator links, CancellationToken cancellationToken)
+        PostgresOrderCreation creation, StoreReadQueries reads, LinkGenerator links, ILogger<PostgresOrderCreation> logger, ApiMetrics metrics, CancellationToken cancellationToken)
     {
         http.Response.Headers.CacheControl = "no-store";
         var invalid = request.Validate(http.Request.Headers, out var key);
@@ -174,10 +200,12 @@ internal static class OrderEndpoints
         }
         catch (OrderStoreUnavailableException)
         {
+            metrics.Reservation("store_unavailable");
             return TypedResults.Forbid();
         }
         catch (OrderProductUnavailableException failure)
         {
+            metrics.Reservation("product_unavailable");
             var index = Array.FindIndex(request.Items, item => item.ProductId == failure.ProductId);
             return TypedResults.ValidationProblem(new Dictionary<string, string[]>
             {
@@ -186,27 +214,43 @@ internal static class OrderEndpoints
         }
         catch (OrderStockUnavailableException)
         {
+            metrics.Reservation("stock_rejected");
             return Conflict("insufficient-stock", "Insufficient stock", "The store cannot reserve the requested quantities.");
         }
         catch (ArgumentOutOfRangeException failure) when (failure.ParamName is "quantity" or "items")
         {
+            metrics.Reservation("invalid_total");
             return TypedResults.ValidationProblem(new Dictionary<string, string[]>
             {
                 ["items"] = ["The order total exceeds the supported amount. Reduce the requested quantities."]
             });
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            metrics.Reservation("aborted");
+            throw;
+        }
+        catch
+        {
+            metrics.Reservation("error");
+            throw;
+        }
 
         if (result.Outcome == IdempotencyOutcome.Conflict)
         {
+            metrics.Reservation("key_conflict");
             return Conflict("idempotency-conflict", "Idempotency conflict", "This key is already bound to a different order request.");
         }
 
+        metrics.Reservation(result.Outcome == IdempotencyOutcome.Replayed ? "replayed" : "reserved");
         var orderId = result.Response?.OrderId ?? throw new InvalidOperationException("The committed order reference is missing.");
+        var replayed = result.Outcome == IdempotencyOutcome.Replayed;
+        logger.LogInformation((int)(replayed ? LogCode.OrderReplayed : LogCode.OrderCreated),
+            "Order {OrderId} at store {StoreId}", orderId, storeId);
         var order = await reads.GetOrderAsync(storeId, orderId, cancellationToken)
             ?? throw new InvalidOperationException("The committed order could not be loaded.");
         var location = links.GetPathByName(http, GetOrderRoute, new { storeId, orderId })
             ?? throw new InvalidOperationException("The order detail route could not be generated.");
-        var replayed = result.Outcome == IdempotencyOutcome.Replayed;
         http.Response.Headers[CreateOrderRequest.ReplayHeader] = replayed ? "true" : "false";
         if (replayed)
         {

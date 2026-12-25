@@ -22,6 +22,7 @@ public sealed partial class AccessPolicyTests
         Assert.Equal(HttpStatusCode.Created, otherCart.StatusCode);
         var otherOrderId = await ReadOrderIdAsync(otherCart, ct);
 
+        using var metrics = new MessagingMetricProbe();
         var path = ConfirmRoute(orderId);
         using var response = await api.SendAsync(HttpMethod.Post, path, token, ct);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -31,6 +32,8 @@ public sealed partial class AccessPolicyTests
 
         using var replay = await api.SendAsync(HttpMethod.Post, path, token, ct);
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(1d, metrics.Sum("retailflow.order.confirmations", ("outcome", "confirmed")));
+        Assert.Equal(1d, metrics.Sum("retailflow.order.confirmations", ("outcome", "replayed")));
         Assert.Equal(await response.Content.ReadAsStringAsync(ct), await replay.Content.ReadAsStringAsync(ct));
 
         var saved = await db.Orders.AsNoTracking().SingleAsync(order => order.Id == orderId, ct);
@@ -65,7 +68,10 @@ public sealed partial class AccessPolicyTests
     {
         var (orderId, _, token) = await SeedReservedOrderAsync(db, api, ct);
         var path = ConfirmRoute(orderId);
+        using var metrics = new MessagingMetricProbe();
         var responses = await SendCompetingOrderActionsAsync(db, api, orderId, token, path, path, ct);
+        Assert.Equal(1d, metrics.Sum("retailflow.order.confirmations", ("outcome", "confirmed")));
+        Assert.Equal(1d, metrics.Sum("retailflow.order.confirmations", ("outcome", "replayed")));
         using var first = responses[0];
         using var second = responses[1];
         Assert.All(responses, response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
@@ -160,9 +166,20 @@ public sealed partial class AccessPolicyTests
             }
 
             var before = await CaptureOrderWriteStateAsync(db, ct);
+            using var metrics = new MessagingMetricProbe();
             var route = target == OrderStatus.Confirmed ? ConfirmRoute(orderId) : CancelRoute(orderId);
             using var response = await api.SendAsync(HttpMethod.Post, route, token, ct);
             await AssertOrderProblemAsync(response, HttpStatusCode.Conflict, errorCode, ct);
+            if (target == OrderStatus.Confirmed)
+            {
+                var expected = errorCode == "insufficient-stock" ? "insufficient_stock" : "reservation_conflict";
+                Assert.Equal(1d, metrics.Sum("retailflow.order.confirmations", ("outcome", expected)));
+                Assert.Equal(0, metrics.TotalSamples("retailflow.order.reservations"));
+            }
+            else
+            {
+                Assert.Equal(0, metrics.TotalSamples("retailflow.order.confirmations"));
+            }
             Assert.Equal(before, await CaptureOrderWriteStateAsync(db, ct));
         });
 
@@ -254,6 +271,7 @@ public sealed partial class AccessPolicyTests
                 FOR EACH ROW WHEN (NEW.event_type = 'order.confirmed') EXECUTE FUNCTION retailflow.fail_test_confirmation();
             """, ct);
 
+        using var metrics = new MessagingMetricProbe();
         using var failed = await api.SendAsync(HttpMethod.Post, ConfirmRoute(orderId), token, ct);
         await AssertOrderProblemAsync(failed, HttpStatusCode.InternalServerError, "internal-error", ct);
         await AssertNoConfirmationAsync(db, orderId, before, OrderStatus.Reserved, ct);
@@ -264,6 +282,8 @@ public sealed partial class AccessPolicyTests
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER tr_fail_test_confirmation ON retailflow.outbox_events", ct);
         using var recovered = await api.SendAsync(HttpMethod.Post, ConfirmRoute(orderId), token, ct);
         Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+        Assert.Equal(1d, metrics.Sum("retailflow.order.confirmations", ("outcome", "error")));
+        Assert.Equal(1d, metrics.Sum("retailflow.order.confirmations", ("outcome", "confirmed")));
         Assert.Equal(OrderStatus.Confirmed, await db.Orders.Where(row => row.Id == orderId).Select(row => row.Status).SingleAsync(ct));
     });
 

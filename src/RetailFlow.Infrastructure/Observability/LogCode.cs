@@ -3,6 +3,8 @@ namespace RetailFlow.Infrastructure.Observability;
 // Stable operational identifiers. The console uses these names instead of rendering log messages.
 public enum LogCode
 {
+    HostFailed = 9000,
+
     RequestCompleted = 1000,
 
     RequestFailed = 1001,
@@ -15,6 +17,12 @@ public enum LogCode
 
     CacheOperationFailed = 1110,
     CacheCloseFailed = 1111,
+
+    OrderCreated = 1120,
+    OrderReplayed = 1121,
+    OrderConfirmed = 1122,
+    OrderCancelled = 1123,
+    InventoryAdjusted = 1124,
 
     ReadinessFailed = 1200,
 

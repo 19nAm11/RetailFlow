@@ -4,6 +4,7 @@ using RetailFlow.Api.Authentication;
 using RetailFlow.Api.Http;
 using RetailFlow.Application.Inventory;
 using RetailFlow.Domain.Inventory;
+using RetailFlow.Infrastructure.Observability;
 
 namespace RetailFlow.Api.Inventory;
 
@@ -89,7 +90,7 @@ internal static partial class InventoryEndpoints
     }
 
     private static async Task<IResult> AdjustAsync(AdjustmentRequest request, HttpContext http, IAuthorizationService authorization,
-        InventoryService inventory, CancellationToken cancellationToken)
+        InventoryService inventory, ILogger<InventoryService> logger, CancellationToken cancellationToken)
     {
         http.Response.Headers.CacheControl = "no-store";
         if (request.StoreId == Guid.Empty)
@@ -133,6 +134,11 @@ internal static partial class InventoryEndpoints
             Guid.Parse(http.TraceIdentifier), request.QuantityDelta, receipt ? request.Reason : request.ReasonCode);
         var result = receipt ? await inventory.ReceiveStockAsync(command, cancellationToken)
             : await inventory.AdjustStockAsync(command, cancellationToken);
+        if (result is { Status: StockAdjustmentStatus.Applied, Movement: { } applied })
+        {
+            logger.LogInformation((int)LogCode.InventoryAdjusted,
+                "Movement {MovementId} for product {ProductId} at store {StoreId}", applied.Id, applied.ProductId, applied.StoreId);
+        }
         return result switch
         {
             { Status: StockAdjustmentStatus.Applied, Movement: { } movement, Sku: { } sku } =>

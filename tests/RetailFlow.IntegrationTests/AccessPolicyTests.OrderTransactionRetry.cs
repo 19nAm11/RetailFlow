@@ -27,8 +27,11 @@ public sealed partial class AccessPolicyTests
             var token = api.Token(subject);
             var baseline = await ReadOrderInventoryAsync(db, ct);
             await InjectOrderCommitFailureAsync(db, OrderReserved.EventType, sqlState, failures, ct);
+            using var metrics = new MessagingMetricProbe();
             using var response = await SubmitOrderAsync(api, storeId, token, ct, key: "transaction-retry", reverse: true);
             Assert.Equal(attempts, await ReadCommitAttemptsAsync(db, ct));
+            Assert.Equal(1, metrics.TotalSamples("retailflow.order.reservations"));
+            Assert.Equal(1d, metrics.Sum("retailflow.order.reservations", ("outcome", succeeds ? "reserved" : "error")));
             Assert.Equal(attempts - 1, diagnostics.Retries);
             Assert.Equal(failures, diagnostics.Signals.Count(s => s.Kind != "retry"));
             Assert.Equal(sqlState == PostgresErrorCodes.DeadlockDetected ? failures : 0, diagnostics.Deadlocks);

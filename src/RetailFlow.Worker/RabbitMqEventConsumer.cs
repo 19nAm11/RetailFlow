@@ -32,6 +32,7 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
         {
             while (!stoppingToken.IsCancellationRequested)
             {
+                using var operationScope = logger.BeginScope(new LogCorrelation(Guid.NewGuid(), Operation: LogOperation.ConsumerSession));
                 try
                 {
                     await ConsumeSessionAsync(stoppingToken);
@@ -80,9 +81,15 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
         consumer.ShutdownAsync += (_, _) => SignalDisconnectAsync();
         consumer.ReceivedAsync += async (_, args) =>
         {
+            var properties = args.BasicProperties;
+            using var processing = OperationalTracing.Consume(properties.Headers, queue);
+            processing?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);
+            var messageId = Guid.TryParse(properties.MessageId, out var parsed) ? parsed : (Guid?)null;
+            var correlation = Guid.TryParse(properties.CorrelationId, out var id) && id != Guid.Empty ? id : Guid.NewGuid();
+            using var eventScope = logger.BeginScope(new LogCorrelation(correlation, messageId, Operation: LogOperation.ConsumeEvent));
             try
             {
-                await SettleDeliveryAsync(channel, args, session.Token);
+                await SettleDeliveryAsync(channel, args, processing, session.Token);
             }
             catch (OperationCanceledException) when (session.IsCancellationRequested)
             {
@@ -130,18 +137,19 @@ public abstract class RabbitMqEventConsumer<THandler>(IOptions<MessagingOptions>
         }
     }
 
-    private async Task SettleDeliveryAsync(IChannel channel, BasicDeliverEventArgs args, CancellationToken cancellationToken)
+    private async Task SettleDeliveryAsync(IChannel channel, BasicDeliverEventArgs args, System.Diagnostics.Activity? processing, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var delivery = new AuditDelivery(args.RoutingKey, args.BasicProperties.MessageId, args.BasicProperties.CorrelationId,
             args.BasicProperties.ContentType, args.Redelivered, args.Body.ToArray());
-        var outcome = await HandleAsync(delivery, cancellationToken).WaitAsync(cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
         var eventId = Guid.TryParse(delivery.MessageId, out var parsedId) ? parsedId : (Guid?)null;
         var correlationId = Guid.TryParse(delivery.CorrelationId, out var parsedCorrelation) ? parsedCorrelation : (Guid?)null;
+        var outcome = await HandleAsync(delivery, cancellationToken).WaitAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (outcome == AuditDeliveryOutcome.Acknowledge)
         {
             await channel.BasicAckAsync(args.DeliveryTag, multiple: false, cancellationToken);
+            processing?.SetStatus(System.Diagnostics.ActivityStatusCode.Ok);
             logger.LogInformation((int)LogCode.AcknowledgementSent,
                 "Sent acknowledgement for event {EventId} with correlation {CorrelationId} on {Queue}. Redelivery {Redelivered}",
                 eventId, correlationId, queue, delivery.Redelivered);

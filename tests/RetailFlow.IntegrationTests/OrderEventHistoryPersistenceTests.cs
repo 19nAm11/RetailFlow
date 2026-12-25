@@ -42,38 +42,19 @@ public sealed class OrderEventHistoryPersistenceTests(PostgreSqlTestDatabase dat
         var envelopeCorrelation = Guid.NewGuid();
         var movementCorrelation = Guid.NewGuid();
         db.AddRange(reserved, expired, new StockReservation(reserved, balance), new StockReservation(expired, balance));
-        db.OutboxEvents.Add(new OutboxEvent
-        {
-            EventId = Guid.NewGuid(),
-            AggregateId = reserved.Id,
-            OrderId = reserved.Id,
-            StoreId = store.Id,
-            EventType = "order.created",
-            SchemaVersion = 1,
-            Payload = JsonSerializer.Serialize(new { correlationId = envelopeCorrelation }),
-            CreatedAtUtc = createdAt,
-            DispatchAfterAtUtc = createdAt
-        });
         await db.SaveChangesAsync(ct);
+        await InsertLegacyOutboxAsync(Guid.NewGuid(), reserved.Id, "order.created",
+            JsonSerializer.Serialize(new { correlationId = envelopeCorrelation }), createdAt);
         expired.Expire(expired.ExpiresAtUtc);
         var expiryEventId = Guid.NewGuid();
-        db.OutboxEvents.Add(new OutboxEvent
-        {
-            EventId = expiryEventId,
-            AggregateId = expired.Id,
-            OrderId = expired.Id,
-            StoreId = store.Id,
-            EventType = OrderExpired.EventType,
-            SchemaVersion = 1,
-            Payload = "{}",
-            CreatedAtUtc = expired.ExpiresAtUtc,
-            DispatchAfterAtUtc = expired.ExpiresAtUtc
-        });
+        await InsertLegacyOutboxAsync(expiryEventId, expired.Id, OrderExpired.EventType, "{}", expired.ExpiresAtUtc);
         db.InventoryMovements.Add(balance.ApplyMovement(Guid.NewGuid(), InventoryMovementKind.Release, 1, null,
             movementCorrelation, expired.ExpiresAtUtc, workerName: "legacy-expirer", orderId: expired.Id, eventId: expiryEventId));
         await db.SaveChangesAsync(ct);
 
         await db.Database.MigrateAsync(ct);
+        Assert.Null(await db.OutboxEvents.Where(row => row.EventId == expiryEventId)
+            .Select(row => row.TraceParent).SingleAsync(ct));
         var events = await db.OrderEvents.AsNoTracking().OrderBy(row => row.Sequence).ToArrayAsync(ct);
         Assert.Equal(3, events.Length);
         var reservedEvent = Assert.Single(events, row => row.OrderId == reserved.Id);
@@ -123,5 +104,13 @@ public sealed class OrderEventHistoryPersistenceTests(PostgreSqlTestDatabase dat
         }
 
         Assert.Equal(3, await db.OrderEvents.CountAsync(ct));
+
+        // Seed the historical schema explicitly. The current EF mapping includes the later trace_parent column.
+        Task<int> InsertLegacyOutboxAsync(Guid eventId, Guid orderId, string eventType, string payload, DateTime occurredAt) =>
+            db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO retailflow.outbox_events (event_id, aggregate_id, order_id, store_id, event_type,
+                    schema_version, payload, occurred_at, dispatch_after_at)
+                VALUES ({eventId}, {orderId}, {orderId}, {store.Id}, {eventType}, 1, {payload}::jsonb, {occurredAt}, {occurredAt})
+                """, ct);
     });
 }

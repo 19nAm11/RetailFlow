@@ -5,12 +5,22 @@ param(
     [ValidateSet('Setup', 'Api', 'Worker', 'Web', 'Invite', 'Stop')]
     [string]$Action,
     [ValidatePattern('^invite-[a-z0-9]{3,24}$')]
-    [string]$Username
+    [string]$Username,
+    [switch]$Observability
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Join-Path $PSScriptRoot '..')
+
+if ($Observability) {
+    if ($Action -notin 'Api', 'Worker') { throw 'Use -Observability only with Api or Worker.' }
+    foreach ($signal in 'traces', 'metrics', 'logs') {
+        $key = "OTEL_EXPORTER_OTLP_$($signal.ToUpperInvariant())_ENDPOINT"
+        Set-Item -LiteralPath "Env:$key" -Value "http://127.0.0.1:4318/v1/$signal"
+    }
+    $env:OTEL_METRIC_EXPORT_INTERVAL = '5000'
+}
 
 $stateDirectory = & "$PSScriptRoot/local-secret-store.ps1"
 $env:RETAILFLOW_LOCAL_AUTH_DIR = $stateDirectory.Replace('\', '/')

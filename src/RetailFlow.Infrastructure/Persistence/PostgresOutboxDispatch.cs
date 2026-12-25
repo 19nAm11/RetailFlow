@@ -4,7 +4,7 @@ using Npgsql;
 namespace RetailFlow.Infrastructure.Persistence;
 
 public sealed record OutboxDelivery(Guid EventId, Guid AggregateId, string EventType, int SchemaVersion, DateTime OccurredAtUtc,
-    string Payload, int AttemptCount, bool Quarantined);
+    string Payload, int AttemptCount, bool Quarantined, string? TraceParent = null);
 
 public sealed record OutboxBacklog(long Unpublished, long Quarantined, double OldestUnpublishedSeconds, double OldestPendingSeconds);
 
@@ -58,7 +58,7 @@ public sealed class PostgresOutboxDispatch(RetailFlowDbContext db)
                         attempt_count = CASE WHEN e.attempt_count < $2 THEN e.attempt_count + 1 ELSE e.attempt_count END
                     FROM due WHERE e.event_id = due.event_id
                     RETURNING e.event_id, e.aggregate_id, e.event_type, e.schema_version, e.occurred_at,
-                        e.payload, e.attempt_count, e.quarantined_at IS NOT NULL AS quarantined
+                        e.payload, e.attempt_count, e.quarantined_at IS NOT NULL AS quarantined, e.trace_parent
                 )
                 SELECT updated.* FROM updated JOIN due USING (event_id) ORDER BY due.dispatch_after_at, due.event_id
                 """, (NpgsqlConnection)db.Database.GetDbConnection()) { CommandTimeout = 5 };
@@ -71,7 +71,7 @@ public sealed class PostgresOutboxDispatch(RetailFlowDbContext db)
             while (await reader.ReadAsync(cancellationToken))
             {
                 batch.Add(new OutboxDelivery(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetInt32(3),
-                    reader.GetDateTime(4), reader.GetString(5), reader.GetInt32(6), reader.GetBoolean(7)));
+                    reader.GetDateTime(4), reader.GetString(5), reader.GetInt32(6), reader.GetBoolean(7), reader.IsDBNull(8) ? null : reader.GetString(8)));
             }
 
             return batch;

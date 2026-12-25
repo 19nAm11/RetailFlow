@@ -29,6 +29,9 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IOptions<Operation
         {
             while (!stoppingToken.IsCancellationRequested)
             {
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                using var batch = OperationalTracing.StartJob("outbox.dispatch");
+                using var operationScope = logger.BeginScope(new LogCorrelation(Guid.NewGuid(), Operation: LogOperation.DispatchOutbox));
                 try
                 {
                     await DispatchBatchAsync(settings, interval, stoppingToken);
@@ -39,6 +42,10 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IOptions<Operation
                     metrics.PublishFailed("dispatch_interrupted");
                     logger.LogWarning((int)LogCode.DispatchInterrupted, "Outbox batch interrupted by {FailureType}. Remaining claims can be recovered after their lease expires.",
                         OperationalLogging.Classify(error));
+                }
+                finally
+                {
+                    metrics.RecordJob("outbox.dispatch", started);
                 }
 
                 await Task.Delay(interval, stoppingToken);
@@ -82,7 +89,11 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IOptions<Operation
             }
 
             var delivery = batch[index];
+            using var publish = OperationalTracing.Publish(delivery.TraceParent, delivery.EventType);
+            publish?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);
             var message = ReadEnvelope(delivery);
+            using var eventScope = logger.BeginScope(new LogCorrelation(message?.CorrelationId ?? Guid.NewGuid(),
+                delivery.EventId, Operation: LogOperation.DispatchOutbox));
             if (message is null)
             {
                 await RecordFailureAsync(delivery, "invalid_envelope", permanent: true);
@@ -141,6 +152,7 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IOptions<Operation
                 return;
             }
 
+            publish?.SetStatus(System.Diagnostics.ActivityStatusCode.Ok);
             if (await outbox.MarkPublishedAsync(delivery.EventId, claimToken, stoppingToken) == 1)
             {
                 metrics.Published();

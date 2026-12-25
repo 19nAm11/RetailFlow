@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using RetailFlow.Api.Health;
 using RetailFlow.Infrastructure.Configuration;
 
 namespace RetailFlow.Api.Authentication;
@@ -47,7 +48,18 @@ internal static class ApiAuthentication
                     LogTokenId = false,
                     LogValidationExceptions = false
                 };
-                bearer.Events = new JwtBearerEvents { OnTokenValidated = ValidateIdentityClaimsAsync };
+                bearer.Events = new JwtBearerEvents
+                {
+                    OnMessageReceived = context =>
+                    {
+                        if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<HealthProbeEndpoint>() is not null)
+                        {
+                            context.NoResult();
+                        }
+                        return Task.CompletedTask;
+                    },
+                    OnTokenValidated = ValidateIdentityClaimsAsync
+                };
             });
     }
 

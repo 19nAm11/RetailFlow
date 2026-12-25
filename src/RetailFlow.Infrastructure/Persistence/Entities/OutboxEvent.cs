@@ -8,6 +8,7 @@ public sealed class OutboxEvent
     public Guid? OrderId { get; init; }
     public required string EventType { get; init; }
     public int SchemaVersion { get; init; }
+    public string? TraceParent { get; init; }
     public required string Payload { get; init; }
     public DateTime CreatedAtUtc { get; init; }
     public DateTime DispatchAfterAtUtc { get; set; }
