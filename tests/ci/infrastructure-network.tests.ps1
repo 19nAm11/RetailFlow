@@ -29,9 +29,14 @@ try {
             [int]$port[0].published -ne $ports[$name] -or $serviceConfig.networks.Count -ne 1 -or
             !$serviceConfig.networks.ContainsKey('observability-local') -or !$serviceConfig.read_only -or
             $serviceConfig.privileged -or $serviceConfig.network_mode -or $serviceConfig.user -notmatch '^[1-9][0-9]*:[1-9][0-9]*$' -or
-            'ALL' -notin $serviceConfig.cap_drop -or $serviceConfig.image -cnotmatch '@sha256:[a-f0-9]{64}$') {
+            'ALL' -notin $serviceConfig.cap_drop) {
             throw "Unexpected port, network, image or privilege for $name."
         }
+    }
+    if ($enabled.services.dashboard.image -cnotmatch '@sha256:[a-f0-9]{64}$' -or
+        $enabled.services.collector.image -or
+        (Resolve-Path $enabled.services.collector.build.context).Path -ne (Resolve-Path "$root/deploy/observability").Path) {
+        throw 'Expected the pinned dashboard and local Collector build.'
     }
     foreach ($name in $configuration.services.Keys) {
         if ($enabled.services[$name].networks.ContainsKey('observability-local') -or

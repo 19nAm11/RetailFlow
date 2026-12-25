@@ -1,6 +1,6 @@
 # Local observability
 
-Use this profile on a trusted single-user development machine with fictional store data. Docker runs a digest-pinned OpenTelemetry Collector and the standalone Aspire dashboard. RetailFlow runs on the host. The Collector accepts OTLP/HTTP protobuf on loopback, limits memory and batches all three signals, then forwards them over a dedicated bridge to the dashboard. The dashboard keeps recent telemetry in memory.
+Use this profile on a trusted single-user development machine with fictional store data. Docker builds the Collector from a digest-pinned upstream binary and Alpine base so the image audit can inventory both. The standalone Aspire dashboard is also digest-pinned. RetailFlow runs on the host. The Collector accepts OTLP/HTTP protobuf on loopback, limits memory and batches all three signals, then forwards them over a dedicated bridge to the dashboard. The dashboard keeps recent telemetry in memory.
 
 ## Start and sign in
 

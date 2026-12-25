@@ -98,7 +98,7 @@ services:
 
   # Host-run API and Worker opt in independently. Only the collector can reach the dashboard's OTLP ports.
   collector:
-    image: otel/opentelemetry-collector:0.156.0@sha256:0beba82d63792511591522a8d582904b9a8ae81710357bfcab731607b8b0ffe2
+    build: ./deploy/observability
     profiles: [observability]
     command: ["--config=/etc/otelcol/retailflow.yaml"]
     depends_on: [dashboard]
