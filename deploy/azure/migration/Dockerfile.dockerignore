@@ -1,0 +1,7 @@
+**
+!preflight.sql
+!release-manifest.sql
+!migrations.sql
+!database-runtime-grants.sql
+!verify.sql
+!verify-grants.sql

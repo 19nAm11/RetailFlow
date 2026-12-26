@@ -6,6 +6,8 @@ Npgsql retries recognized transient database failures up to three times with at 
 
 ## Design time and migrations
 
+For a hosted release, use the [separate migration deployment procedure](database-migration-deployment.md). The interactive commands below are for design-time and local development.
+
 From the repository root, restore the repository's `dotnet-ef` tool. The design-time factory loads the API's configuration, including its User Secrets in Development. Set `Database__ConnectionString` in the environment or follow the [API User Secrets instructions](local-configuration.md#development-with-powershell-and-user-secrets). EF commands can create the context without API authentication or Worker messaging settings. [EF Core design-time context creation](https://learn.microsoft.com/ef/core/cli/dbcontext-creation)
 
 ```powershell

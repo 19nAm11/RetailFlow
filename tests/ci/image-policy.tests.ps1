@@ -7,6 +7,12 @@ $report = @{
     Results = @($target)
 }
 if ((Get-ImageAssessment frontend runtime $report).blocked) { throw 'Clean image rejected.' }
+$target.Secrets = @(@{ Match = 'private-test-marker' })
+$assessment = Get-ImageAssessment frontend runtime $report
+if (!$assessment.blocked -or $assessment.secretMatches -ne 1 -or ($assessment | ConvertTo-Json -Depth 8) -match 'private-test-marker') {
+    throw 'Image secret gate failed to block or disclosed match details.'
+}
+$target.Remove('Secrets')
 $target.Vulnerabilities = @(
     @{ Severity = 'HIGH'; VulnerabilityID = 'example-1'; FixedVersion = '2' }
     @{ Severity = 'CRITICAL'; VulnerabilityID = 'example-2' }

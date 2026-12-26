@@ -1,0 +1,3 @@
+#!/bin/sh
+# The fixture PostgreSQL server has no published port. The hosted runner still enforces verify-full.
+exec /usr/local/bin/psql --dbname="dbname=$PGDATABASE sslmode=disable" "$@"

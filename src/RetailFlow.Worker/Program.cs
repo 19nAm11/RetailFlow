@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
 using RetailFlow.Infrastructure.Configuration;
 using RetailFlow.Infrastructure.Messaging;
 using RetailFlow.Infrastructure.Observability;
@@ -16,24 +17,26 @@ internal static class Program
         HostApplicationBuilder? builder = null;
         try
         {
-            if (args is ["declare-topology"])
+            var declareTopology = args is ["declare-topology"];
+            var recoverEvent = args is ["recover-event", ..];
+            var rebuildAnalytics = args is ["rebuild-analytics", ..];
+            builder = Host.CreateApplicationBuilder(declareTopology || recoverEvent || rebuildAnalytics ? [] : args);
+            var deployment = DeploymentConfiguration.Read(builder.Configuration, builder.Environment, requiresDatabase: !declareTopology);
+            if (declareTopology)
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 var connection = Environment.GetEnvironmentVariable("Messaging__ConnectionUri");
-                if (!Uri.TryCreate(connection, UriKind.Absolute, out var uri) ||
-                    uri.Scheme is not ("amqp" or "amqps") || string.IsNullOrEmpty(uri.Host))
+                if (!MessagingOptions.IsValidConnectionUri(connection, deployment.IsHosted))
                 {
-                    throw new InvalidOperationException("A topology operator connection is required.");
+                    throw new OptionsValidationException(Options.DefaultName, typeof(MessagingOptions),
+                        [MessagingOptions.ConnectionUriError(deployment.IsHosted)]);
                 }
 
                 await RabbitMqTopology.DeclareAsync(connection!, deadline.Token);
                 return 0;
             }
 
-            var recoverEvent = args is ["recover-event", ..];
-            var rebuildAnalytics = args is ["rebuild-analytics", ..];
-            builder = Host.CreateApplicationBuilder(recoverEvent || rebuildAnalytics ? [] : args);
-            return await RunAsync(builder, args, recoverEvent, rebuildAnalytics);
+            return await RunAsync(builder, args, recoverEvent, rebuildAnalytics, deployment);
         }
         catch (Exception error)
         {
@@ -42,7 +45,8 @@ internal static class Program
         }
     }
 
-    private static async Task<int> RunAsync(HostApplicationBuilder builder, string[] args, bool recoverEvent, bool rebuildAnalytics)
+    private static async Task<int> RunAsync(HostApplicationBuilder builder, string[] args, bool recoverEvent, bool rebuildAnalytics,
+        DeploymentConfiguration deployment)
     {
         using var tracing = OperationalTracing.Start(builder.Configuration, LogService.Worker, builder.Environment.EnvironmentName);
         builder.Logging.AddOperationalLogs(LogService.Worker, builder.Environment.EnvironmentName, builder.Configuration);
@@ -53,11 +57,11 @@ internal static class Program
         }
         if (rebuildAnalytics)
         {
-            builder.Services.AddRetailFlowMaintenanceOptions(builder.Configuration);
+            builder.Services.AddRetailFlowMaintenanceOptions(builder.Configuration, deployment);
         }
         else
         {
-            builder.Services.AddRetailFlowWorkerOptions(builder.Configuration);
+            builder.Services.AddRetailFlowWorkerOptions(builder.Configuration, deployment, recoverEvent);
         }
         builder.Services.AddRetailFlowPersistence();
         if (recoverEvent)

@@ -1,5 +1,9 @@
 # RetailFlow project status
 
+## Checkpoint M · Docker, cloud deployment and CI/CD (P173–P192)
+
+**PARTIAL · Azure release on hold.** The [December 26 follow-up](checkpoint-m-acceptance-report.md#follow-up-acceptance-review) retains **6 PASS, 12 PARTIAL, 0 FAIL and 2 BLOCKED**. The Checkpoint M source release goes through a feature branch and the required PR quality gate. Azure approval, federation, staging and managed recovery require separate verification. [P183 staging and P189 managed recovery](checkpoint-m-acceptance-report.md#operator-handoff-for-blocked-tasks) document the remaining operator steps.
+
 ## Checkpoint K · Security hardening (P150–P160)
 
 Checkpoint K hardens authentication and store scopes, request validation, browser HTTP policy, rate limits, logging privacy, secret scanning and infrastructure identities. The PostgreSQL development pin now uses a separate Alpine volume. The two Critical-rated Bookworm package findings were addressed in the selected image. The [security review](security-review.md) records the remaining module-version scanner match and production release gaps. Existing local databases follow the [logical migration procedure](local-postgresql.md#migrate-an-existing-bookworm-volume).

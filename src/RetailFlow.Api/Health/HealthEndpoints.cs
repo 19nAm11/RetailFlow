@@ -13,14 +13,22 @@ internal static class HealthEndpoints
 {
     private const string ReadinessTag = "ready";
     private const string PrimaryDatabase = "postgresql";
+    private static readonly IPNetwork[] PrivateProbeRanges = [
+        IPNetwork.Parse("10.0.0.0/8"), IPNetwork.Parse("172.16.0.0/12"), IPNetwork.Parse("192.168.0.0/16"),
+        IPNetwork.Parse("127.0.0.0/8"), IPNetwork.Parse("fc00::/7"), IPNetwork.Parse("::1/128")];
 
-    public static void AddRetailFlowHealth(this IServiceCollection services)
+    public static void AddRetailFlowHealth(this IServiceCollection services, IConfiguration configuration, bool hosted)
     {
         services.AddOptions<ReadinessOptions>()
             .BindConfiguration("Readiness")
-            .Validate(options => options.AllowedNetworks is not null && options.AllowedNetworks.All(network =>
-                    IPNetwork.TryParse(network, out var range) && range.PrefixLength > 0),
-                "Readiness:AllowedNetworks must contain valid IPv4 or IPv6 CIDRs with a nonzero prefix length.")
+            .Validate(options => string.IsNullOrEmpty(configuration["Readiness:AllowedNetworks"]) &&
+                    options.AllowedNetworks is not null && options.AllowedNetworks.All(network =>
+                        IPNetwork.TryParse(network, out var range) && range.PrefixLength > 0 &&
+                        (!hosted || PrivateProbeRanges.Any(privateRange => range.PrefixLength >= privateRange.PrefixLength &&
+                            privateRange.Contains(range.BaseAddress)))),
+                "Readiness:AllowedNetworks must contain valid IPv4 or IPv6 CIDRs with a nonzero prefix length, confined to private or loopback ranges on Azure.")
+            .Validate(options => !hosted || options.AllowedNetworks is { Length: > 0 },
+                "Readiness:AllowedNetworks requires private probe peer CIDRs for Azure deployments.")
             .ValidateOnStart();
         services.AddSingleton<HealthProbeAccess>();
         services.AddHealthChecks().AddCheck<PostgresHealthCheck>(PrimaryDatabase, tags: [ReadinessTag],

@@ -4,7 +4,10 @@ import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
-import { readApiBaseUrl } from './src/shared/config/environment.ts';
+import {
+  readApiBaseUrl,
+  readOidcConfig,
+} from './src/shared/config/environment.ts';
 import {
   connectionPolicy,
   devApiTarget,
@@ -140,13 +143,28 @@ function pageStatus(sample: boolean, origin: string, issuer?: string): Plugin {
 const root = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig(({ command, mode }) => {
+  const azureHosted = mode === 'azure-hosted';
   const env: Record<string, string | undefined> =
     mode === 'stack-e2e'
       ? {}
-      : mode.endsWith('e2e')
+      : azureHosted || mode.endsWith('e2e')
         ? process.env
         : loadEnv(mode, root, ['VITE_', 'DEV_']);
   const apiBase = readApiBaseUrl(env.VITE_API_BASE_URL);
+  const origin = siteOrigin(env.VITE_PUBLIC_SITE_URL);
+  if (azureHosted) {
+    const oidc = readOidcConfig(env);
+    if (
+      !origin ||
+      apiBase !== '/api/v1' ||
+      oidc?.provider !== 'auth0' ||
+      env.VITE_DEMO_MODE === 'true'
+    ) {
+      throw new Error(
+        'The Azure artifact requires its public HTTPS origin, /api/v1, an Auth0 SPA configuration, and sample mode off.',
+      );
+    }
+  }
 
   const certFile = env.DEV_TLS_CERT_FILE?.trim();
   const keyFile = env.DEV_TLS_KEY_FILE?.trim();
@@ -162,15 +180,11 @@ export default defineConfig(({ command, mode }) => {
     root,
     envPrefix: [],
     define: publicEnvironment(env),
-    envDir: mode.endsWith('e2e') ? false : root,
+    envDir: azureHosted || mode.endsWith('e2e') ? false : root,
     cacheDir: mode.endsWith('e2e') ? `node_modules/.vite-${mode}` : undefined,
     plugins: [
       react(),
-      pageStatus(
-        env.VITE_DEMO_MODE === 'true',
-        siteOrigin(env.VITE_PUBLIC_SITE_URL),
-        env.VITE_OIDC_ISSUER,
-      ),
+      pageStatus(env.VITE_DEMO_MODE === 'true', origin, env.VITE_OIDC_ISSUER),
     ],
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

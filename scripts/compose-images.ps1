@@ -13,6 +13,11 @@ function Get-RetailFlowImages {
     foreach ($key in 'postgres','rabbitmq','redis','keycloak','mailpit','dashboard') {
         if (!$images.ContainsKey($key)) { throw "Missing image for $key" }
     }
+    $backendImages = @(Get-Content (Join-Path $PSScriptRoot '../compose.backend.yaml') |
+        Where-Object { $_ -match '^\s*image:' })
+    if ($backendImages.Count -ne 1 -or $backendImages[0].Trim() -cne "image: $($images.postgres)") {
+        throw 'The backend migration client must match the pinned PostgreSQL server image.'
+    }
     $collector = @(Get-Content (Join-Path $PSScriptRoot '../deploy/observability/Dockerfile') |
         Where-Object { $_ -match '^\s*FROM\b' })
     if ($collector.Count -ne 2 -or

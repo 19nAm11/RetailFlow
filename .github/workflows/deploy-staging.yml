@@ -1,0 +1,147 @@
+name: Deploy backend to Azure staging
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: retailflow-staging-release
+  cancel-in-progress: false
+
+jobs:
+  required-ci:
+    if: vars.RETAILFLOW_STAGING_ENABLED == 'true' && github.repository == '19nAm11/RetailFlow' && github.ref == 'refs/heads/main' && github.event.repository.fork == false
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: required-ci
+    runs-on: ubuntu-24.04
+    environment: registry-publication
+    concurrency:
+      group: retailflow-acr-publication
+      cancel-in-progress: false
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      REGISTRY_NAME: ${{ vars.AZURE_ACR_NAME }}
+      REGISTRY_GROUP: ${{ vars.AZURE_ACR_RESOURCE_GROUP }}
+    outputs:
+      api: ${{ steps.publish.outputs.api }}
+      worker: ${{ steps.publish.outputs.worker }}
+      migration: ${{ steps.publish.outputs.migration }}
+      smoke: ${{ steps.publish.outputs.smoke }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build from the tested commit and prepare the migration review
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Release checkout mismatch.' }
+          ./scripts/build-images.ps1 -ForPublication
+          ./scripts/prepare-migration.ps1 -OutputDirectory "$env:RUNNER_TEMP/staging-migration"
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$env:GITHUB_SHA" `
+            --tag retailflow-migration:candidate -f deploy/azure/migration/Dockerfile "$env:RUNNER_TEMP/staging-migration"
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$env:GITHUB_SHA" `
+            --tag retailflow-staging-smoke:candidate deploy/azure/staging-smoke
+      - name: Verify the staged API's TLS listeners
+        shell: pwsh
+        run: ./tests/ci/api-container.tests.ps1 -StagingTls
+      - name: Install checksum-verified Trivy
+        run: bash scripts/install-trivy.sh
+      - name: Scan all four release images
+        shell: pwsh
+        run: ./scripts/scan-images.ps1 -Trivy "$env:RUNNER_TEMP/trivy" -BackendOnly -StagingRelease -ReportDirectory "$env:RUNNER_TEMP/staging-scans"
+      - name: Check main and release environment protections
+        shell: pwsh
+        run: ./scripts/test-release-environments.ps1 -Environments registry-publication,staging
+      - name: Sign in as the ACR publisher
+        uses: Azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Publish the audited images and record their immutable references
+        id: publish
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          az acr login --name $env:REGISTRY_NAME --output none
+          $receipt = ./scripts/publish-images.ps1 -RegistryName $env:REGISTRY_NAME -ResourceGroup $env:REGISTRY_GROUP `
+            -ScanReportDirectory "$env:RUNNER_TEMP/staging-scans" -StagingRelease
+          $receipt | Set-Content "$env:RUNNER_TEMP/staging-publication.json"
+          $release = $receipt | ConvertFrom-Json
+          if ($release.revision -cne $env:GITHUB_SHA -or $release.images.Count -ne 4) { throw 'Unexpected release receipt.' }
+          $names = @{ api = 'api'; worker = 'worker'; migration = 'migration'; 'staging-smoke' = 'smoke' }
+          foreach ($image in $release.images) {
+            $key = $names[$image.repository.Substring('retailflow-'.Length)]
+            if (!$key -or $image.reference -cnotmatch '^[a-z0-9.-]+/retailflow-[a-z-]+@sha256:[0-9a-f]{64}$') { throw 'Invalid release image reference.' }
+            Add-Content $env:GITHUB_OUTPUT "$key=$($image.reference)"
+            Add-Content $env:GITHUB_STEP_SUMMARY "- $($image.reference)"
+          }
+      - name: Retain migration SQL, its review hashes and release evidence for approval
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staging-release-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/staging-migration/
+            ${{ runner.temp }}/staging-scans/
+            ${{ runner.temp }}/staging-publication.json
+          if-no-files-found: error
+          retention-days: 30
+
+  deploy:
+    needs: [required-ci, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      STAGING_REGISTRY_HOST: ${{ vars.AZURE_ACR_LOGIN_SERVER }}
+      STAGING_SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      API_IMAGE: ${{ needs.publish.outputs.api }}
+      WORKER_IMAGE: ${{ needs.publish.outputs.worker }}
+      MIGRATION_IMAGE: ${{ needs.publish.outputs.migration }}
+      SMOKE_IMAGE: ${{ needs.publish.outputs.smoke }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Refuse to deploy a superseded commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Recheck staging protection after approval
+        shell: pwsh
+        run: ./scripts/test-release-environments.ps1 -Environments staging
+      - name: Sign in with the separate staging deployment identity
+        uses: Azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Apply the reviewed migration, roll both workloads, and verify private staging
+        shell: pwsh
+        run: |
+          ./scripts/deploy-staging.ps1 -SubscriptionId $env:STAGING_SUBSCRIPTION -RegistryHost $env:STAGING_REGISTRY_HOST `
+            -ApiImage $env:API_IMAGE -WorkerImage $env:WORKER_IMAGE -MigrationImage $env:MIGRATION_IMAGE -SmokeImage $env:SMOKE_IMAGE

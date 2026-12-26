@@ -20,9 +20,10 @@ try
 {
     var builder = WebApplication.CreateBuilder(args);
     hostEnvironment = builder.Environment.EnvironmentName;
+    var deployment = DeploymentConfiguration.Read(builder.Configuration, builder.Environment);
     using var metrics = TelemetryExport.StartMetrics(builder.Configuration, LogService.Api, hostEnvironment, ApiMetrics.MeterName);
     using var tracing = OperationalTracing.Start(builder.Configuration, LogService.Api, hostEnvironment);
-    builder.Services.AddRetailFlowApiOptions(builder.Configuration);
+    builder.Services.AddRetailFlowApiOptions(builder.Configuration, deployment);
     builder.Services.AddRetailFlowPersistence();
     builder.Services.AddScoped<CreateProduct>();
     builder.Services.AddScoped<UpdateProduct>();
@@ -42,9 +43,9 @@ try
     builder.Services.AddSingleton<InventoryListCursor>();
     builder.Services.AddSingleton<MovementHistoryCursor>();
     builder.Services.AddSingleton<AdminUserListCursor>();
-    builder.AddRetailFlowHttp();
+    builder.AddRetailFlowHttp(deployment.IsHosted);
     builder.AddRetailFlowAuthentication();
-    builder.Services.AddRetailFlowHealth();
+    builder.Services.AddRetailFlowHealth(builder.Configuration, deployment.IsHosted);
     if (builder.Environment.IsDevelopment())
     {
         builder.Services.AddOpenApi("v1", options =>
@@ -55,7 +56,7 @@ try
     }
 
     var app = builder.Build();
-    app.UseRetailFlowHttp();
+    app.UseRetailFlowHttp(deployment.IsHosted);
     app.UseAuthentication();
     app.UseRateLimiter();
     app.UseAuthorization();

@@ -15,14 +15,14 @@ public static class ApiHttpDefaults
 {
     private const int MaxRequestBodyBytes = 64 * 1024;
 
-    public static void AddRetailFlowHttp(this WebApplicationBuilder builder)
+    public static void AddRetailFlowHttp(this WebApplicationBuilder builder, bool hosted = false)
     {
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.AddServerHeader = false;
             options.Limits.MaxRequestBodySize = MaxRequestBodyBytes;
         });
-        builder.AddBrowserSecurity();
+        builder.AddBrowserSecurity(hosted);
         builder.Services.AddRequestLimits();
         builder.Services.AddMetrics();
         builder.Services.AddSingleton<ApiMetrics>();
@@ -46,13 +46,13 @@ public static class ApiHttpDefaults
         });
     }
 
-    public static void UseRetailFlowHttp(this WebApplication app)
+    public static void UseRetailFlowHttp(this WebApplication app, bool hosted = false)
     {
         app.UseMiddleware<ApiRequestContextMiddleware>();
         app.UseExceptionHandler();
         app.UseStatusCodePages();
-        app.UseApiTransport();
         app.UseRouting();
+        app.UseApiTransport(hosted);
         app.UseFrontendCors();
         app.UsePeerLimit();
         app.Use(EnforceRequestConventionsAsync);
