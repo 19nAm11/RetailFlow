@@ -1,0 +1,8 @@
+# Merged with collector.yaml for container clients on the private intake network.
+receivers:
+  otlp:
+    protocols:
+      http:
+        tls:
+          cert_file: /run/retailflow/collector.pem
+          key_file: /run/retailflow/collector.key

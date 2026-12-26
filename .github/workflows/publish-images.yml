@@ -1,0 +1,75 @@
+name: Publish backend images to ACR
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional immutable release alias, for example v1.2.3
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: retailflow-acr-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == '19nAm11/RetailFlow' && github.event.repository.fork == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: registry-publication
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      REGISTRY_NAME: ${{ vars.AZURE_ACR_NAME }}
+      REGISTRY_GROUP: ${{ vars.AZURE_ACR_RESOURCE_GROUP }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      AZURE_CORE_OUTPUT: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the committed source for secrets
+        run: bash scripts/scan-secrets.sh repository
+      - name: Build images from the selected commit
+        shell: pwsh
+        run: ./scripts/build-images.ps1 -ForPublication
+      - name: Check API container startup and transport
+        shell: pwsh
+        run: ./tests/ci/api-container.tests.ps1
+      - name: Install checksum-verified Trivy
+        run: bash scripts/install-trivy.sh
+      - name: Audit both backend images
+        shell: pwsh
+        run: ./scripts/scan-images.ps1 -Trivy "$env:RUNNER_TEMP/trivy" -BackendOnly -ReportDirectory "$env:RUNNER_TEMP/publication-scans"
+      - name: Check main and publication environment protections
+        shell: pwsh
+        run: ./scripts/test-release-environments.ps1 -Environments registry-publication
+      - name: Sign in to Azure with workload identity federation
+        uses: Azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Publish and verify immutable tags
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          az acr login --name $env:REGISTRY_NAME
+          $receipt = ./scripts/publish-images.ps1 -RegistryName $env:REGISTRY_NAME -ResourceGroup $env:REGISTRY_GROUP `
+            -ScanReportDirectory "$env:RUNNER_TEMP/publication-scans" -ReleaseTag $env:RELEASE_TAG
+          $receipt | Set-Content -LiteralPath "$env:RUNNER_TEMP/registry-publication.json"
+          $publication = $receipt | ConvertFrom-Json
+          foreach ($image in $publication.images) { Add-Content $env:GITHUB_STEP_SUMMARY "- ``$($image.reference)``" }
+      - name: Retain verified publication receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: registry-publication-${{ github.sha }}
+          path: ${{ runner.temp }}/registry-publication.json
+          if-no-files-found: error
+          retention-days: 30

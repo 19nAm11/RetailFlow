@@ -14,6 +14,17 @@ export const requiredJourneys = [
   ['orders.stack.ts', 'associate corrects a cart, recovers a lost response, confirms and cancels separate orders'],
 ];
 
+export const azureJourneys = [
+  ['auth.spec.ts', 'uses PKCE, restores a protected link, keeps tokens in memory and signs out at the provider'],
+  ['auth.spec.ts', 'ends the session on expiry and offers sign-in back to the same route'],
+  ['auth.spec.ts', 'blocks the workspace when the API returns 401'],
+  ['auth.spec.ts', 'blocks the workspace when the API returns 403'],
+  ['auth.spec.ts', 'rejects an unsolicited callback and removes its parameters'],
+  ['azure-hosting.spec.ts', '[azure] serves nested public documents and protected SPA entry points'],
+  ['azure-hosting.spec.ts', '[azure] leaves missing routes and assets outside the SPA fallback'],
+  ['public.spec.ts', 'anonymous routes have no business or identity traffic even during an outage'],
+];
+
 export function verifyTests(suite, report) {
   if (suite === 'vitest') {
     const cases = report.testResults.flatMap((file) => file.assertionResults);
@@ -36,9 +47,10 @@ export function verifyTests(suite, report) {
   }
 
   // Keep a filtered run from silently dropping a project or a mandatory journey.
-  assert.ok(suite === 'browser' || suite === 'stack', 'Unknown test suite');
-  const required = suite === 'stack'
-    ? requiredJourneys.map(([file, title]) => file + ': ' + title)
+  assert.ok(['browser', 'stack', 'azure'].includes(suite), 'Unknown test suite');
+  const journeys = suite === 'azure' ? azureJourneys : requiredJourneys;
+  const required = suite !== 'browser'
+    ? journeys.map(([file, title]) => file + ': ' + title)
     : ['accessibility.spec.ts', 'app.spec.ts', 'auth.spec.ts', 'demo.spec.ts', 'public.spec.ts'];
   assert.equal(report.errors.length, 0);
   const passed = new Set();
@@ -54,7 +66,7 @@ export function verifyTests(suite, report) {
         assert.equal(test.expectedStatus, 'passed', spec.title);
         assert.equal(test.results.length, 1, spec.title);
         assert.equal(test.results[0].status, 'passed', spec.title);
-        passed.add(suite === 'stack' ? file + ': ' + spec.title : file);
+        passed.add(suite === 'browser' ? file : file + ': ' + spec.title);
         count++;
       }
     }
@@ -67,8 +79,34 @@ export function verifyTests(suite, report) {
   return count;
 }
 
+export function summarizeTests(suite, report) {
+  if (!report) return { report: 'missing' };
+  const values = suite === 'vitest'
+    ? { passed: report.numPassedTests, failed: report.numFailedTests, skipped: report.numPendingTests, todo: report.numTodoTests }
+    : { passed: report.stats?.expected, failed: report.stats?.unexpected, skipped: report.stats?.skipped, flaky: report.stats?.flaky };
+  if (!Object.values(values).every((value) => Number.isSafeInteger(value) && value >= 0)) {
+    return { report: 'invalid' };
+  }
+  return { report: 'present', ...values };
+}
+
+function readSummary(directory) {
+  return Object.fromEntries(['vitest', 'azure', 'browser', 'stack'].map((suite) => {
+    try {
+      const report = JSON.parse(readFileSync(resolve(directory, `${suite}.json`), 'utf8'));
+      return [suite, summarizeTests(suite, report)];
+    } catch (error) {
+      return [suite, { report: error.code === 'ENOENT' ? 'missing' : 'invalid' }];
+    }
+  }));
+}
+
 if (import.meta.main) {
   const [, , suite, path] = process.argv;
-  const count = verifyTests(suite, JSON.parse(readFileSync(path, 'utf8')));
-  console.log(`${suite} verified ${count} passing tests.`);
+  if (suite === '--summary') {
+    console.log(JSON.stringify(readSummary(path), null, 2));
+  } else {
+    const count = verifyTests(suite, JSON.parse(readFileSync(path, 'utf8')));
+    console.log(`${suite} verified ${count} passing tests.`);
+  }
 }

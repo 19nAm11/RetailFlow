@@ -5,8 +5,8 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $marker = 'private-' + [guid]::NewGuid().ToString('N')
 
-function Assert-Envelope($Record, [string]$Service) {
-    if ($Record.ServiceName -cne "RetailFlow.$Service" -or $Record.Environment -cne 'Development' -or
+function Assert-Envelope($Record, [string]$Service, [string]$HostEnvironment = 'Development') {
+    if ($Record.ServiceName -cne "RetailFlow.$Service" -or $Record.Environment -cne $HostEnvironment -or
         !$Record.Timestamp -or !$Record.Event -or $null -eq $Record.Code -or
         $Record.LogLevel -cnotin @('Trace','Debug','Information','Warning','Error','Critical') -or
         $Record.Operation -cnotmatch '^[A-Za-z]+$' -or
@@ -20,7 +20,7 @@ function Assert-Envelope($Record, [string]$Service) {
     }
 }
 
-function Test-HostOutput([string]$Service, [switch]$Invalid) {
+function Test-HostOutput([string]$Service, [switch]$Invalid, [string]$HostedFailure) {
     $info = [Diagnostics.ProcessStartInfo]::new((Get-Command dotnet).Source)
     $info.WorkingDirectory = Join-Path $root "src/RetailFlow.$Service/bin/Release/net10.0"
     $info.ArgumentList.Add("RetailFlow.$Service.dll")
@@ -53,7 +53,22 @@ function Test-HostOutput([string]$Service, [switch]$Invalid) {
     $settings['Redis__Enabled'] = 'false'
     $settings['Logging__LogLevel__Default'] = 'Debug'
     $settings['Logging__Console__FormatterName'] = 'simple'
-    if ($Invalid) { $settings['Operations__ExpiryPollIntervalSeconds'] = $marker }
+    if ($HostedFailure) {
+        $settings['DOTNET_ENVIRONMENT'] = 'Production'
+        $settings['Deployment__Profile'] = 'staging'
+        $settings['Deployment__PostgresHost'] = 'stage-fixture.postgres.database.azure.com'
+        $settings['Database__ConnectionString'] = "Host=stage-fixture.postgres.database.azure.com;Database=retailflow;Username=retailflow_api;Password=$marker;SSL Mode=VerifyFull"
+        $settings['Authentication__Authority'] = 'https://stage.example.com/'
+        switch ($HostedFailure) {
+            'Cors' {
+                $settings['Cors__AllowedOrigins__0'] = 'https://other.example.com'
+                $settings['Readiness__AllowedNetworks__0'] = '10.85.0.0/26'
+            }
+            'MissingReadiness' { }
+            'PublicReadiness' { $settings['Readiness__AllowedNetworks__0'] = '0.0.0.0/1' }
+            default { throw 'Unknown hosted startup fixture.' }
+        }
+    } elseif ($Invalid) { $settings['Operations__ExpiryPollIntervalSeconds'] = $marker }
     if ($Service -eq 'Api') {
         $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
         $listener.Start()
@@ -73,7 +88,7 @@ function Test-HostOutput([string]$Service, [switch]$Invalid) {
                 if ($null -eq $line) { break }
                 if ($line.Contains($marker)) { throw 'Private value in stdout.' }
                 try { $record = $line | ConvertFrom-Json -ErrorAction Stop } catch { throw 'Non-JSON application log.' }
-                Assert-Envelope $record $Service
+                Assert-Envelope $record $Service $settings['DOTNET_ENVIRONMENT']
                 $records += $record.Event
                 if ($Invalid) { continue }
                 if ($Service -eq 'Api') {
@@ -105,8 +120,8 @@ function Test-HostOutput([string]$Service, [switch]$Invalid) {
     if ($Invalid) {
         if ($exit -ne 1 -or !$errors.Contains('"Event":"HostFailed"')) { throw 'Expected safe fatal output.' }
         $fatal = $errors | ConvertFrom-Json -ErrorAction Stop
-        Assert-Envelope $fatal $Service
-        if ($fatal.LogLevel -cne 'Critical' -or $fatal.Code -ne 9000 -or !$fatal.FailureType) { throw 'Missing fatal classification.' }
+        Assert-Envelope $fatal $Service $settings['DOTNET_ENVIRONMENT']
+        if ($fatal.LogLevel -cne 'Critical' -or $fatal.Code -ne 9000 -or $fatal.FailureType -ne 'Configuration') { throw 'Missing fatal classification.' }
     } elseif ($Service -eq 'Api') {
         if ($records -notcontains 'RequestCompleted') { throw 'Missing request record.' }
     } elseif ($records -notcontains 'ExpiryScanFailed' -or $records -notcontains 'TopologyFailed') {
@@ -118,4 +133,7 @@ function Test-HostOutput([string]$Service, [switch]$Invalid) {
 foreach ($service in @('Api','Worker')) {
     Test-HostOutput $service -Invalid
     Test-HostOutput $service
+}
+foreach ($gate in 'Cors','MissingReadiness','PublicReadiness') {
+    Test-HostOutput Api -Invalid -HostedFailure $gate
 }

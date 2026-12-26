@@ -6,7 +6,8 @@ import { addOrderItem } from './support/orders';
 
 const issuer = 'https://identity.retailflow.test/';
 const clientId = 'retailflow-browser-test';
-const origin = 'http://localhost:4175';
+const origin =
+  process.env.RETAILFLOW_AUTH_TEST_ORIGIN ?? 'http://localhost:4175';
 const accessToken = 'retailflow-fixture-access-token';
 const refreshToken = 'retailflow-fixture-refresh-token';
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -419,6 +420,10 @@ test('uses PKCE, restores a protected link, keeps tokens in memory and signs out
 }) => {
   const fixture = await provider(page);
   await page.goto('/orders?store=queens-north');
+  await expect(page).toHaveURL(
+    `${origin}/login?returnTo=%2Fapp%2Forders%3Fstore%3Dqueens-north`,
+    { timeout: 15_000 },
+  );
   await expect(
     page.getByRole('heading', { name: 'Sign in to RetailFlow' }),
   ).toBeVisible();
@@ -427,7 +432,9 @@ test('uses PKCE, restores a protected link, keeps tokens in memory and signs out
     page.getByRole('heading', { name: 'Orders', exact: true }),
   ).toHaveCount(0);
   await page.getByRole('button', { name: 'Continue to sign in' }).click();
-  await expect(page).toHaveURL(`${origin}/app/orders?store=queens-north`);
+  await expect(page).toHaveURL(`${origin}/app/orders?store=queens-north`, {
+    timeout: 15_000,
+  });
   await expect(
     page.getByRole('heading', { level: 1, name: 'Orders' }),
   ).toBeFocused();
@@ -479,12 +486,15 @@ test('uses PKCE, restores a protected link, keeps tokens in memory and signs out
 test('ends the session on expiry and offers sign-in back to the same route', async ({
   page,
 }) => {
-  await provider(page, { expiresIn: 3 });
+  await page.clock.install();
+  await provider(page, { expiresIn: 60 });
   await page.goto('/app/inventory');
   await page.getByRole('button', { name: 'Continue to sign in' }).click();
+  await expect(page).toHaveURL(`${origin}/app/inventory`, { timeout: 15_000 });
   await expect(
     page.getByRole('heading', { name: 'Inventory', exact: true }),
   ).toBeVisible();
+  await page.clock.fastForward(61_000);
   await expect(
     page.getByRole('heading', { name: 'Sign in again' }),
   ).toBeVisible({ timeout: 8000 });

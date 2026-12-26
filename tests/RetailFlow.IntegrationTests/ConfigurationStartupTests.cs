@@ -25,9 +25,11 @@ public sealed class ConfigurationStartupTests
     [InlineData("Authentication:Authority", null)]
     [InlineData("Authentication:Authority", "")]
     [InlineData("Authentication:Authority", "http://identity.invalid")]
+    [InlineData("Authentication:Authority", " https://identity.invalid")]
     [InlineData("Authentication:Authority", "https://identity.invalid/?invalid-synthetic-query")]
     [InlineData("Authentication:Audience", null)]
     [InlineData("Authentication:Audience", " ")]
+    [InlineData("Authentication:Audience", "retailflow-test ")]
     [InlineData("Operations:ReservationLifetimeMinutes", "0")]
     [InlineData("Operations:ReservationLifetimeMinutes", "invalid-synthetic-number")]
     public async Task ApiHostRejectsInvalidConfigurationAtStartup(string key, string? value)
@@ -81,6 +83,9 @@ public sealed class ConfigurationStartupTests
     [InlineData("Messaging:ConnectionUri", "")]
     [InlineData("Messaging:ConnectionUri", "https://synthetic-user:invalid-synthetic-password@broker.invalid")]
     [InlineData("Messaging:ConnectionUri", "amqp:///invalid-synthetic-path")]
+    [InlineData("Messaging:ConnectionUri", "amqp://broker.invalid:0")]
+    [InlineData("Messaging:ConnectionUri", "amqp://broker.invalid/test/child")]
+    [InlineData("Messaging:ConnectionUri", "amqp://broker.invalid/test?invalid-synthetic-option=true")]
     [InlineData("Messaging:ConsumerPrefetch", "0")]
     [InlineData("Messaging:ConsumerPrefetch", "101")]
     [InlineData("Operations:ExpiryPollIntervalSeconds", "60")]
@@ -145,6 +150,97 @@ public sealed class ConfigurationStartupTests
 
         Assert.Contains("Redis:ConnectionString", exception.Message);
     }
+
+    [Theory]
+    [InlineData("CONTAINER_APP_NAME", "retailflow-fixture", "Deployment:Profile")]
+    [InlineData("CONTAINER_APP_JOB_NAME", "retailflow-fixture", "Deployment:Profile")]
+    [InlineData("Deployment:Profile", "invalid-synthetic-profile", "Deployment:Profile")]
+    public void RejectsUnknownOrMissingAzureProfile(string key, string value, string expected)
+    {
+        var builder = NewProductionBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { [key] = value });
+        var exception = Assert.Throws<OptionsValidationException>(() => DeploymentConfiguration.Read(builder.Configuration, builder.Environment));
+        Assert.Contains(expected, exception.Message);
+        Assert.DoesNotContain("invalid-synthetic-", exception.ToString());
+    }
+
+    [Fact]
+    public void HostedProfileRequiresProductionAndItsDatabaseHost()
+    {
+        var builder = NewProductionBuilder();
+        builder.Configuration["Deployment:Profile"] = "staging";
+        var exception = Assert.Throws<OptionsValidationException>(() => DeploymentConfiguration.Read(builder.Configuration, builder.Environment));
+        Assert.Contains("Deployment:PostgresHost", exception.Message);
+
+        builder.Environment.EnvironmentName = Environments.Development;
+        exception = Assert.Throws<OptionsValidationException>(() => DeploymentConfiguration.Read(builder.Configuration, builder.Environment));
+        Assert.Contains("Production", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(true, "Database:ConnectionString", "Host=stage-fixture.postgres.database.azure.com;Database=retailflow;Username=retailflow_api;Password=invalid-synthetic-value;SSL Mode=Require")]
+    [InlineData(true, "Database:ConnectionString", "Host=other-fixture.postgres.database.azure.com;Database=retailflow;Username=retailflow_api;Password=invalid-synthetic-value;SSL Mode=VerifyFull")]
+    [InlineData(true, "Database:ConnectionString", "Host=stage-fixture.postgres.database.azure.com;Database=retailflow;Username=rf_pg_operator;Password=invalid-synthetic-value;SSL Mode=VerifyFull")]
+    [InlineData(true, "Database:ConnectionString", "Host=stage-fixture.postgres.database.azure.com;Database=retailflow;Username=retailflow_api;SSL Mode=VerifyFull")]
+    [InlineData(true, "Authentication:Authority", "https://identity.invalid/")]
+    [InlineData(true, "Authentication:Authority", "https://stage.example.com")]
+    [InlineData(false, "Messaging:ConnectionUri", "amqp://stage-worker:invalid-synthetic-value@broker.example.com/retailflow-stage")]
+    [InlineData(false, "Messaging:ConnectionUri", "amqps://guest:invalid-synthetic-value@broker.example.com/retailflow-stage")]
+    [InlineData(false, "Messaging:ConnectionUri", "amqps://stage-worker:invalid-synthetic-value@broker.example.com/%2F")]
+    [InlineData(false, "Messaging:ConnectionUri", "amqps://broker.example.com/retailflow-stage")]
+    public async Task HostedOptionsRejectUnsafeBindings(bool api, string key, string value)
+    {
+        var builder = NewProductionBuilder();
+        var settings = CreateHostedSettings(api ? "retailflow_api" : "retailflow_worker");
+        settings[key] = value;
+        builder.Configuration.AddInMemoryCollection(settings);
+        var deployment = DeploymentConfiguration.Read(builder.Configuration, builder.Environment);
+        if (api) builder.Services.AddRetailFlowApiOptions(builder.Configuration, deployment);
+        else builder.Services.AddRetailFlowWorkerOptions(builder.Configuration, deployment);
+        using var host = builder.Build();
+
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+        Assert.Contains(key, exception.Message);
+        Assert.DoesNotContain("invalid-synthetic-", exception.ToString());
+    }
+
+    [Theory]
+    [InlineData("staging", "retailflow_api")]
+    [InlineData("demo", "retailflow_api")]
+    [InlineData("staging", "retailflow_worker")]
+    [InlineData("staging", "retailflow_recovery")]
+    [InlineData("staging", "retailflow_rebuild")]
+    public async Task HostedOptionsAcceptTheDedicatedLogins(string profile, string databaseUser)
+    {
+        var builder = NewProductionBuilder();
+        var settings = CreateHostedSettings(databaseUser);
+        settings["Deployment:Profile"] = profile;
+        builder.Configuration.AddInMemoryCollection(settings);
+        var deployment = DeploymentConfiguration.Read(builder.Configuration, builder.Environment);
+        switch (databaseUser)
+        {
+            case "retailflow_api": builder.Services.AddRetailFlowApiOptions(builder.Configuration, deployment); break;
+            case "retailflow_rebuild": builder.Services.AddRetailFlowMaintenanceOptions(builder.Configuration, deployment); break;
+            default: builder.Services.AddRetailFlowWorkerOptions(builder.Configuration, deployment, recoverEvent: databaseUser == "retailflow_recovery"); break;
+        }
+
+        using var host = builder.Build();
+        await host.StartAsync();
+        await host.StopAsync();
+    }
+
+    private static HostApplicationBuilder NewProductionBuilder() => Host.CreateApplicationBuilder(
+        new HostApplicationBuilderSettings { DisableDefaults = true, EnvironmentName = Environments.Production });
+
+    private static Dictionary<string, string?> CreateHostedSettings(string databaseUser) => new()
+    {
+        ["Deployment:Profile"] = "staging",
+        ["Deployment:PostgresHost"] = "stage-fixture.postgres.database.azure.com",
+        ["Database:ConnectionString"] = $"Host=stage-fixture.postgres.database.azure.com;Database=retailflow;Username={databaseUser};Password=test-only;SSL Mode=VerifyFull",
+        ["Authentication:Authority"] = "https://stage.example.com/",
+        ["Authentication:Audience"] = "retailflow-stage",
+        ["Messaging:ConnectionUri"] = "amqps://stage-worker:test-only@broker.example.com/retailflow-stage"
+    };
 
     private static Dictionary<string, string?> CreateSettings(string key, string? value)
     {

@@ -18,7 +18,11 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: ['**/auth.spec.ts', '**/stack/**'],
+      testIgnore: [
+        '**/auth.spec.ts',
+        '**/stack/**',
+        '**/azure-hosting.spec.ts',
+      ],
       use: { ...devices['Desktop Chrome'] },
     },
     {

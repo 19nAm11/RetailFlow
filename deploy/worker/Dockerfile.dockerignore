@@ -1,0 +1,17 @@
+**
+!global.json
+!src/RetailFlow.Worker/**/*.cs
+!src/RetailFlow.Worker/RetailFlow.Worker.csproj
+!src/RetailFlow.Worker/packages.lock.json
+!src/RetailFlow.Worker/appsettings.json
+!src/RetailFlow.Application/**/*.cs
+!src/RetailFlow.Application/RetailFlow.Application.csproj
+!src/RetailFlow.Application/packages.lock.json
+!src/RetailFlow.Domain/**/*.cs
+!src/RetailFlow.Domain/RetailFlow.Domain.csproj
+!src/RetailFlow.Domain/packages.lock.json
+!src/RetailFlow.Infrastructure/**/*.cs
+!src/RetailFlow.Infrastructure/RetailFlow.Infrastructure.csproj
+!src/RetailFlow.Infrastructure/packages.lock.json
+src/**/bin/
+src/**/obj/

@@ -121,6 +121,22 @@ Run `pwsh -NoProfile -File scripts/local-observability.ps1 Start` and use the `L
 
 For engineer handoff and incident response, see the [operations runbook](docs/runbook.md) and [operational readiness report](docs/operational-readiness.md).
 
+For production image builds and container operations, see the [API container guide](docs/api-container.md) and [Worker container guide](docs/worker-container.md).
+
+To run the complete backend in Docker with optional fictional data, see the [local backend Compose guide](docs/local-backend-compose.md).
+
+For the hosted demo design, cost assumptions, and deployment gates, see the [Azure deployment plan](docs/azure-deployment-plan.md).
+For the private staging setup, migration and readiness gates, and order-processing smoke test, see the [staging deployment runbook](docs/staging-deployment.md).
+For CI-gated releases to the private staging environment, see the [GitHub Actions deployment pipeline](docs/staging-deployment-pipeline.md).
+For the Azure Static Web Apps build, Auth0 settings, and hosted checks, see the [frontend deployment runbook](docs/frontend-deployment.md).
+For configuration and startup validation across local, test, staging and demo, see the [environment matrix](docs/environments.md).
+For release smoke scenarios and fixture recovery, see the [post-deployment smoke runbook](docs/post-deployment-smoke.md).
+For staging image rollback and schema compatibility checks, see the [application rollback runbook](docs/application-rollback.md).
+For Azure PostgreSQL backup retention, cost and the private restore drill, see the [Azure recovery runbook](docs/azure-postgresql-recovery.md).
+For deployment security findings, release blockers and hosted verification, see the [Azure deployment security review](docs/deployment-security-review.md).
+For Azure estimates, usage evidence, budget alerts and decommissioning, see the [resource usage and cost review](docs/azure-cost-review.md).
+For candidate verification and hosted release gates, see the [final deployment audit](docs/final-deployment-audit.md).
+
 ## Verify a checkout
 
 See the [Checkpoint K security review](docs/security-review.md) for the hardening evidence and production release gaps. If you have an existing PostgreSQL Bookworm development volume, follow the [logical migration procedure](docs/local-postgresql.md#migrate-an-existing-bookworm-volume) before starting the updated stack. The [Checkpoint J acceptance report](docs/checkpoint-j-acceptance-report.md), [testing strategy](docs/testing-strategy.md) and [fault matrix](docs/fault-injection.md) document the earlier QA results and operator drills.

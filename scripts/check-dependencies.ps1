@@ -9,8 +9,26 @@ foreach ($dir in 'frontend', 'deploy') {
     if (!$bases.Count -or $bases[0] -cnotmatch '^FROM [\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}( AS runtime)?$') {
         throw "Pin the $dir base image by digest."
     }
+    $allowedStages = if ($dir -eq 'deploy') {
+        '^FROM (?:runtime AS api|mcr\.microsoft\.com/dotnet/sdk:10\.[\w.-]+@sha256:[0-9a-f]{64} AS api-restore|api-restore AS api-build|api-build AS api-publish)$'
+    } else {
+        '(?!)'
+    }
     foreach ($stage in ($bases | Select-Object -Skip 1)) {
-        if ($stage -cnotmatch '^FROM runtime AS (api|worker)$') { throw "Unexpected external stage in $dir" }
+        if ($stage -cnotmatch $allowedStages) { throw "Unexpected or unpinned stage in $dir" }
+    }
+}
+$workerStages = @(Get-Content "$root/deploy/worker/Dockerfile" | Where-Object { $_ -match '^\s*FROM\s' })
+if ($workerStages.Count -ne 4 -or
+    $workerStages[0] -cnotmatch '^FROM mcr\.microsoft\.com/dotnet/sdk:10\.[\w.-]+@sha256:[0-9a-f]{64} AS restore$' -or
+    $workerStages[1] -cne 'FROM restore AS build' -or $workerStages[2] -cne 'FROM build AS publish' -or
+    $workerStages[3] -cnotmatch '^FROM mcr\.microsoft\.com/dotnet/aspnet:10\.[\w.-]+@sha256:[0-9a-f]{64} AS runtime$') {
+    throw 'Expected digest-pinned .NET 10 Worker SDK and runtime stages.'
+}
+foreach ($utility in 'migration','staging-smoke') {
+    $base = @(Get-Content "$root/deploy/azure/$utility/Dockerfile" | Where-Object { $_ -match '^\s*FROM\s' })
+    if ($base.Count -ne 1 -or $base[0] -cnotmatch '^FROM postgres:[\w.-]+@sha256:[0-9a-f]{64}$') {
+        throw "Pin the $utility PostgreSQL client base by digest."
     }
 }
 $manifest = Get-Content "$root/frontend/package.json" -Raw | ConvertFrom-Json -AsHashtable
@@ -25,7 +43,8 @@ $actions = @{}
 foreach ($workflow in Get-ChildItem "$root/.github/workflows" -File -Include '*.yml','*.yaml' -Recurse) {
     foreach ($line in Get-Content $workflow.FullName) {
         if ($line -notmatch '\buses\s*:') { continue }
-        if ($line -cnotmatch '^\s*(?:-\s+)?uses: (actions/(?:checkout|setup-node|setup-dotnet|upload-artifact))@([a-f0-9]{40}) # v(\d+\.\d+\.\d+)\s*$') {
+        if ($workflow.Name -ceq 'deploy-staging.yml' -and $line -cmatch '^    uses: \./\.github/workflows/ci\.yml$') { continue }
+        if ($line -cnotmatch '^\s*(?:-\s+)?uses: (actions/(?:checkout|setup-node|setup-dotnet|upload-artifact)|Azure/login)@([a-f0-9]{40}) # v(\d+\.\d+\.\d+)\s*$') {
             throw "Unreviewed action or missing full SHA and release comment in $($workflow.Name)."
         }
         $name, $sha, $version = $Matches[1], $Matches[2], $Matches[3]

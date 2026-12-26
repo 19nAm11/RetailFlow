@@ -116,6 +116,23 @@ public sealed partial class AccessPolicyTests
             await db.InventoryMovements.Select(row => row.Kind).ToArrayAsync(ct));
     });
 
+    [Fact]
+    public Task ZeroQuantitySmokeProbeCannotCreateAnOrder() => RunAsync(async (db, api, ct) =>
+    {
+        var (north, south) = await SeedSharedProductAsync(db, northOnHand: 2, ct);
+        using var anonymous = await SubmitSharedProductAsync(api, north.Id, null, 0, "smoke-denied", ct);
+        await AssertOrderProblemAsync(anonymous, HttpStatusCode.Unauthorized, "authentication-required", ct);
+        using var authenticated = await SubmitSharedProductAsync(api, north.Id, api.Token(north.Subject), 0, "smoke-invalid", ct);
+        await AssertOrderProblemAsync(authenticated, HttpStatusCode.BadRequest, "validation-failed", ct);
+
+        await AssertSharedProductBalancesAsync(db, north.Id, (2, 0), south.Id, (13, 0), ct);
+        Assert.False(await db.Orders.AnyAsync(ct));
+        Assert.False(await db.StockReservations.AnyAsync(ct));
+        Assert.False(await db.IdempotencyRecords.AnyAsync(ct));
+        Assert.False(await db.InventoryMovements.AnyAsync(ct));
+        Assert.False(await db.OutboxEvents.AnyAsync(ct));
+    });
+
     private static async Task<HttpResponseMessage> RunWhileStoreBalanceIsLockedAsync(RetailFlowDbContext db, Guid storeId,
         string statement, Func<Task<HttpResponseMessage>> sendBlocked, Func<CancellationToken, Task> runIndependent, CancellationToken ct)
     {
@@ -156,7 +173,7 @@ public sealed partial class AccessPolicyTests
         }
     }
 
-    private static Task<HttpResponseMessage> SubmitSharedProductAsync(PolicyApi api, Guid storeId, string token, int quantity,
+    private static Task<HttpResponseMessage> SubmitSharedProductAsync(PolicyApi api, Guid storeId, string? token, int quantity,
         string key, CancellationToken ct) =>
         api.SendAsync(HttpMethod.Post, CreateOrderRequest.Route, token, ct,
             new { storeId, items = new[] { new { productId = OrderFirstProduct, quantity } } }, idempotencyKey: key);

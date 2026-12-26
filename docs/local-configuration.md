@@ -4,7 +4,7 @@ See [API request limits](api-request-limits.md) for per-instance defaults, `Rate
 
 For a complete browser sign-in with the local development identity provider, follow the [local sign-in quickstart](local-sign-in.md). See [secret management](secret-management.md) for private local storage, cloud references, rotation and response.
 
-The API validates database, authentication, and operational options before serving requests. The Worker validates database, messaging, and operational options before starting. These checks validate configuration values. They do not contact PostgreSQL, RabbitMQ, or an identity provider. The [OIDC setup](oidc-authentication.md#environment-settings) gives the HTTPS issuer and audience for local Keycloak and the hosted demo.
+The API validates database, authentication, and operational options before serving requests. The Worker validates database, messaging, and operational options before starting. These configuration checks run without connecting to PostgreSQL, RabbitMQ, or an identity provider. See the [environment matrix](environments.md) for the additional Azure startup requirements and the [OIDC setup](oidc-authentication.md#environment-settings) for local and hosted identity settings.
 
 Use the [local PostgreSQL guide](local-postgresql.md) to start the database and verify it with `psql`. The [local RabbitMQ guide](local-rabbitmq.md) covers the broker and the Worker's AMQP URI. The [local Redis guide](local-redis.md) covers the optional Redis profile.
 

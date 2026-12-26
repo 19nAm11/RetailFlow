@@ -1,0 +1,143 @@
+# Local development only. Layer on compose.yaml via scripts/local-backend.ps1.
+x-backend-runtime: &backend-runtime
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+  stop_grace_period: 40s
+
+x-api-build: &api-build
+  context: .
+  dockerfile: deploy/Dockerfile
+  target: api
+
+x-worker-build: &worker-build
+  context: .
+  dockerfile: deploy/worker/Dockerfile
+
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_DB: retailflow_demo
+      POSTGRES_USER: retailflow_local_operator
+
+  rabbitmq:
+    ports: !reset []
+    environment:
+      RABBITMQ_DEFAULT_USER: retailflow_dev
+      RABBITMQ_DEFAULT_VHOST: retailflow
+
+  redis:
+    ports: !reset []
+
+  collector:
+    ports: !reset []
+    networks: [observability-local, telemetry-intake]
+    command: ["--config=/etc/otelcol/retailflow.yaml", "--config=/etc/otelcol/local-backend.yaml"]
+    volumes:
+      - ./deploy/observability/collector.local-backend.yaml:/etc/otelcol/local-backend.yaml:ro
+      - ${RETAILFLOW_BACKEND_STATE:?Use scripts/local-backend.ps1}/collector.pem:/run/retailflow/collector.pem:ro
+      - ${RETAILFLOW_BACKEND_STATE:?Use scripts/local-backend.ps1}/collector.key:/run/retailflow/collector.key:ro
+
+  # Use the same pinned client as the server; keep this override synchronized with compose.yaml.
+  database-init:
+    <<: *backend-runtime
+    image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    user: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [postgres-local]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: retailflow_demo
+      PGCONNECT_TIMEOUT: "5"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Use scripts/local-backend.ps1}
+      POSTGRES_API_PASSWORD: ${POSTGRES_API_PASSWORD:?Use scripts/local-backend.ps1}
+      POSTGRES_WORKER_PASSWORD: ${POSTGRES_WORKER_PASSWORD:?Use scripts/local-backend.ps1}
+      POSTGRES_MIGRATOR_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?Use scripts/local-backend.ps1}
+    volumes:
+      - ./scripts/database-roles.sql:/bootstrap/roles.sql:ro
+      - ./scripts/database-runtime-grants.sql:/bootstrap/grants.sql:ro
+      - ./scripts/local-backend-database.sh:/bootstrap/init.sh:ro
+      - ${RETAILFLOW_BACKEND_STATE:?Use scripts/local-backend.ps1}/migrations.sql:/bootstrap/migrations.sql:ro
+    entrypoint: ["/bin/sh", "/bootstrap/init.sh"]
+
+  broker-init:
+    <<: *backend-runtime
+    build: *worker-build
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks: [broker-local]
+    tmpfs: ["/tmp:nodev,nosuid,noexec"]
+    environment:
+      Messaging__ConnectionUri: amqp://retailflow_dev:${RABBITMQ_DEFAULT_PASS:?Use scripts/local-backend.ps1}@rabbitmq:5672/retailflow
+    command: [declare-topology]
+
+  api:
+    <<: *backend-runtime
+    build: *api-build
+    depends_on:
+      database-init:
+        condition: service_completed_successfully
+    networks:
+      postgres-local:
+        gw_priority: 1
+      redis-local: {}
+      telemetry-intake: {}
+    ports:
+      - host_ip: 127.0.0.1
+        published: "${RETAILFLOW_BACKEND_PORT:-5543}"
+        target: 8080
+    volumes:
+      - ${RETAILFLOW_BACKEND_STATE:?Use scripts/local-backend.ps1}/localhost.pfx:/run/retailflow/localhost.pfx:ro
+      - ${RETAILFLOW_BACKEND_STATE:?Use scripts/local-backend.ps1}/collector.pem:/run/retailflow/collector-ca.pem:ro
+    tmpfs:
+      - /tmp:nodev,nosuid,noexec
+      - /home/app/.aspnet/DataProtection-Keys:uid=1654,gid=1654,mode=0700
+    environment:
+      Database__ConnectionString: Host=postgres;Database=retailflow_demo;Username=retailflow_api;Password=${POSTGRES_API_PASSWORD:?Use scripts/local-backend.ps1}
+      Authentication__Authority: ${RETAILFLOW_BACKEND_AUTHORITY:-https://identity.invalid}
+      Authentication__Audience: ${RETAILFLOW_BACKEND_AUDIENCE:-retailflow-api}
+      Kestrel__Endpoints__Https__Url: https://+:8080
+      Kestrel__Endpoints__Https__Certificate__Path: /run/retailflow/localhost.pfx
+      Kestrel__Endpoints__Https__Certificate__Password: ${RETAILFLOW_BACKEND_TLS_PASSWORD:?Use scripts/local-backend.ps1}
+      Readiness__AllowedNetworks__0: ${RETAILFLOW_BACKEND_PROBE_NETWORK:-127.0.0.1/32}
+      Redis__Enabled: ${RETAILFLOW_BACKEND_CACHE:-false}
+      Redis__ConnectionString: redis:6379
+      Redis__CatalogNamespace: retailflow-local-compose
+      SSL_CERT_FILE: ${RETAILFLOW_BACKEND_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${RETAILFLOW_BACKEND_TRACES:-}
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: ${RETAILFLOW_BACKEND_METRICS:-}
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: ${RETAILFLOW_BACKEND_LOGS:-}
+
+  worker:
+    <<: *backend-runtime
+    build: *worker-build
+    depends_on:
+      database-init:
+        condition: service_completed_successfully
+      broker-init:
+        condition: service_completed_successfully
+    networks: [postgres-local, broker-local, telemetry-intake]
+    volumes:
+      - ${RETAILFLOW_BACKEND_STATE:?Use scripts/local-backend.ps1}/collector.pem:/run/retailflow/collector-ca.pem:ro
+    tmpfs: ["/tmp:nodev,nosuid,noexec"]
+    environment:
+      Database__ConnectionString: Host=postgres;Database=retailflow_demo;Username=retailflow_worker;Password=${POSTGRES_WORKER_PASSWORD:?Use scripts/local-backend.ps1}
+      Messaging__ConnectionUri: amqp://retailflow_worker:${RABBITMQ_WORKER_PASSWORD:?Use scripts/local-backend.ps1}@rabbitmq:5672/retailflow
+      Logging__LogLevel__RetailFlow.Worker.MessagingMonitor: Debug
+      SSL_CERT_FILE: ${RETAILFLOW_BACKEND_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${RETAILFLOW_BACKEND_TRACES:-}
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: ${RETAILFLOW_BACKEND_METRICS:-}
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: ${RETAILFLOW_BACKEND_LOGS:-}
+
+networks:
+  broker-local:
+    internal: true
+  redis-local:
+    internal: true
+  telemetry-intake:
+    internal: true

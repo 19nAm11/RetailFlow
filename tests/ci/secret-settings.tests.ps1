@@ -46,12 +46,93 @@ Test-References Topology $false @{ Messaging__ConnectionUri='retailflow-topology
 Test-References Recovery $false @{ Database__ConnectionString='retailflow-recovery-db'; Messaging__ConnectionUri='retailflow-recovery-amqp' }
 Test-References Rebuild $false @{ Database__ConnectionString='retailflow-rebuild-db' }
 
-# The checked-in CI and performance workflows are test-only and must not obtain cloud credentials.
-foreach ($workflow in Get-ChildItem "$root/.github/workflows" -File -Include '*.yml','*.yaml' -Recurse) {
-    $yaml = Get-Content $workflow.FullName -Raw
-    if ($yaml -notmatch '(?m)^permissions:\s*\r?\n  contents: read\s*$' -or
-        $yaml -match '(?mi)^\s*(id-token|[\w-]+):\s*write(?:-all)?\s*(?:#.*)?$|azure/login@|pull_request_target:') {
-        throw "Unexpected privileged CI configuration in $($workflow.Name)"
+# Require the repository's block style for grants. Test jobs cannot federate.
+function Assert-WorkflowPermissions([string]$Name, [string]$Yaml) {
+    $allowed = switch -CaseSensitive ($Name) {
+        'publish-images.yml' { @{ publish = 'registry-publication' } }
+        'deploy-staging.yml' { @{ publish = 'registry-publication'; deploy = 'staging' } }
+    }
+    $text = $Yaml.Replace("`r", '')
+    if ($text -match 'pull_request_target|write-all') { throw "Unsafe workflow trigger or grant in $Name" }
+    if (!$allowed) {
+        if ($text -cnotmatch '(?m)^permissions:\n  contents: read$' -or
+            $text -match '\bid-token\b|:\s*["'']?write\b|azure/login@') {
+            throw "Unexpected privileged CI configuration in $Name"
+        }
+        return
+    }
+
+    if ($text -cnotmatch '(?m)^permissions: \{\}$' -or $text -match 'pull_request|workflow_run|\$\{\{[^}]*\bsecrets\b') {
+        throw "Release workflows require empty default permissions and trusted triggers in $Name"
+    }
+    $jobs = @{}
+    foreach ($match in [regex]::Matches($text, '(?m)^  ([\w-]+):\n(?:^    .*\n|^\n)*')) {
+        $jobs[$match.Groups[1].Value] = $match.Value
+    }
+    if ($Name -ceq 'deploy-staging.yml') {
+        $entry = $jobs['required-ci']
+        if ($entry -cnotmatch '(?m)^    uses: \./\.github/workflows/ci\.yml$' -or
+            $jobs.publish -cnotmatch '(?m)^    needs: required-ci$' -or
+            $jobs.deploy -cnotmatch '(?m)^    needs: \[required-ci, publish\]$' -or
+            $jobs.publish -match '(?m)^    if:' -or $jobs.deploy -match '(?m)^    if:') {
+            throw 'Staging requires successful CI before publication and deployment.'
+        }
+    } else {
+        $entry = $jobs.publish
+    }
+    $condition = [regex]::Match($entry, '(?m)^    if: (.+)$').Groups[1].Value
+    $checks = $condition.Split(' && ')
+    if ($checks -cnotcontains "github.ref == 'refs/heads/main'" -or
+        $checks -cnotcontains "github.repository == '19nAm11/RetailFlow'" -or
+        $checks -cnotcontains 'github.event.repository.fork == false' -or $condition.Contains('||') -or
+        ($Name -ceq 'deploy-staging.yml' -and $checks -cnotcontains "vars.RETAILFLOW_STAGING_ENABLED == 'true'")) {
+        throw "Missing main branch, repository or release guard in $Name"
+    }
+    foreach ($job in $allowed.Keys) {
+        $block = $jobs[$job]
+        $environment = $allowed[$job]
+        $targets = if ($Name -eq 'deploy-staging.yml' -and $job -eq 'publish') { 'registry-publication,staging' } else { $environment }
+        $policy = "run: ./scripts/test-release-environments.ps1 -Environments $targets"
+        if (!$block.Contains($policy) -or $block.IndexOf($policy) -gt $block.IndexOf('uses: Azure/login@')) {
+            throw "Missing pre-login protection check for $Name job $job"
+        }
+        if ($block -cnotmatch "(?m)^    environment: $environment`$" -or
+            $block -cnotmatch '(?m)^    permissions:\n      contents: read\n      id-token: write$' -or
+            $block -cnotmatch '(?m)^        uses: Azure/login@[a-f0-9]{40} # v[0-9.]+$') {
+            throw "Missing scoped release permissions in $Name job $job"
+        }
+    }
+    foreach ($pattern in '(?i)\bid-token\b', '(?i):\s*["'']?write\b', '(?i)azure/login@') {
+        if ([regex]::Matches($text, $pattern).Count -ne $allowed.Count) {
+            throw "Unexpected release permission in $Name"
+        }
     }
 }
-Write-Host 'Secret placeholders, development realm and Container Apps bindings passed.'
+
+foreach ($workflow in Get-ChildItem "$root/.github/workflows" -File -Include '*.yml','*.yaml' -Recurse) {
+    Assert-WorkflowPermissions $workflow.Name (Get-Content $workflow.FullName -Raw)
+}
+
+$stage = Get-Content "$root/.github/workflows/deploy-staging.yml" -Raw
+$rejected = @(
+    $stage.Replace('environment: staging', 'environment: demo')
+    $stage.Replace('test-release-environments.ps1', 'missing.ps1')
+    $stage.Replace('permissions: {}', 'permissions: write-all')
+    $stage.Replace('  required-ci:', "  required-ci:`n    permissions: { id-token: write }")
+    $stage.Replace('contents: read', 'contents: write')
+    $stage.Replace('  push:', '  pull_request:')
+    $stage.Replace('needs: required-ci', 'if: always()')
+    $stage.Replace('refs/heads/main', 'refs/heads/other')
+)
+foreach ($candidate in $rejected) {
+    try { Assert-WorkflowPermissions 'deploy-staging.yml' $candidate }
+    catch { continue }
+    throw 'An unsafe staging workflow passed the permission guard.'
+}
+$ci = Get-Content "$root/.github/workflows/ci.yml" -Raw
+foreach ($grant in 'id-token: write', 'contents: write', 'uses: Azure/login@main') {
+    try { Assert-WorkflowPermissions 'ci.yml' "$ci`n    $grant" }
+    catch { continue }
+    throw 'A test workflow passed the guard with a privileged grant or Azure login.'
+}
+Write-Host 'Secret placeholders, development realm, Container Apps bindings and workflow permissions passed.'

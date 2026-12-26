@@ -11,7 +11,7 @@ updates:
     versioning-strategy: increase
     schedule: { interval: weekly }
   - package-ecosystem: docker
-    directories: ["/deploy", "/deploy/observability", "/frontend"]
+    directories: ["/deploy", "/deploy/worker", "/deploy/observability", "/frontend"]
     schedule: { interval: weekly }
   - package-ecosystem: docker-compose
     directory: /

@@ -11,16 +11,20 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddRetailFlowApiOptions(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        DeploymentConfiguration deployment = default)
     {
-        AddSharedOptions(services, configuration);
+        AddSharedOptions(services, configuration, deployment, "retailflow_api");
 
         services.AddOptions<AuthenticationOptions>()
             .Bind(configuration.GetSection(AuthenticationOptions.SectionName))
             .Validate(options => IsValidAuthority(options.Authority),
                 "Authentication:Authority must be an absolute HTTPS URL without credentials, a query, or a fragment.")
-            .Validate(options => !string.IsNullOrWhiteSpace(options.Audience),
-                "Authentication:Audience is required.")
+            .Validate(options => !deployment.IsHosted || IsHostedIssuer(options.Authority),
+                "Authentication:Authority must use the hosted Auth0 HTTPS origin with its exact trailing slash.")
+            .Validate(options => !string.IsNullOrEmpty(options.Audience) &&
+                    options.Audience.All(character => !char.IsWhiteSpace(character) && !char.IsControl(character)),
+                "Authentication:Audience is required and cannot contain whitespace or control characters.")
             .Validate(options => string.IsNullOrWhiteSpace(options.AdminMfaAcr) || string.IsNullOrWhiteSpace(options.AdminMfaTimestampClaim),
                 "Configure only one of Authentication:AdminMfaAcr and Authentication:AdminMfaTimestampClaim.")
             .Validate(options => string.IsNullOrWhiteSpace(options.AdminMfaTimestampClaim) || IsValidAuthority(options.AdminMfaTimestampClaim),
@@ -32,14 +36,16 @@ public static class ServiceCollectionExtensions
 
     public static IServiceCollection AddRetailFlowWorkerOptions(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        DeploymentConfiguration deployment = default,
+        bool recoverEvent = false)
     {
-        AddSharedOptions(services, configuration);
+        AddSharedOptions(services, configuration, deployment, recoverEvent ? "retailflow_recovery" : "retailflow_worker");
 
         services.AddOptions<MessagingOptions>()
             .Bind(configuration.GetSection(MessagingOptions.SectionName))
-            .Validate(options => IsValidMessagingUri(options.ConnectionUri),
-                "Messaging:ConnectionUri must be an absolute AMQP or AMQPS URI with a host.")
+            .Validate(options => MessagingOptions.IsValidConnectionUri(options.ConnectionUri, deployment.IsHosted),
+                MessagingOptions.ConnectionUriError(deployment.IsHosted))
             .Validate(options => options.ConsumerPrefetch is >= 1 and <= 100,
                 "Messaging:ConsumerPrefetch must be between 1 and 100.")
             .ValidateOnStart();
@@ -48,18 +54,21 @@ public static class ServiceCollectionExtensions
     }
 
     public static IServiceCollection AddRetailFlowMaintenanceOptions(
-        this IServiceCollection services, IConfiguration configuration)
+        this IServiceCollection services, IConfiguration configuration, DeploymentConfiguration deployment = default)
     {
-        AddSharedOptions(services, configuration);
+        AddSharedOptions(services, configuration, deployment, "retailflow_rebuild");
         return services;
     }
 
-    private static void AddSharedOptions(IServiceCollection services, IConfiguration configuration)
+    private static void AddSharedOptions(IServiceCollection services, IConfiguration configuration,
+        DeploymentConfiguration deployment, string databaseUser)
     {
         services.AddOptions<DatabaseOptions>()
             .Bind(configuration.GetSection(DatabaseOptions.SectionName))
-            .Validate(options => IsValidConnectionString(options.ConnectionString),
-                "Database:ConnectionString requires Host, Database and a valid port. Disable Log Parameters, Include Error Detail and Persist Security Info.")
+            .Validate(options => IsValidConnectionString(options.ConnectionString, deployment, databaseUser),
+                deployment.IsHosted
+                    ? $"Database:ConnectionString must use Deployment:PostgresHost, database retailflow, the {databaseUser} login and password, and SSL Mode=VerifyFull. Disable Log Parameters, Include Error Detail and Persist Security Info."
+                    : "Database:ConnectionString requires Host, Database and a valid port. Disable Log Parameters, Include Error Detail and Persist Security Info.")
             .ValidateOnStart();
 
         services.AddOptions<RedisOptions>()
@@ -119,7 +128,7 @@ public static class ServiceCollectionExtensions
             [$"{section.Path}:{key} must be a whole number in the 32-bit integer range."]);
     }
 
-    private static bool IsValidConnectionString(string connectionString)
+    private static bool IsValidConnectionString(string connectionString, DeploymentConfiguration deployment, string databaseUser)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
         {
@@ -141,7 +150,11 @@ public static class ServiceCollectionExtensions
                 builder.TryGetValue("Host", out var host) &&
                 !string.IsNullOrWhiteSpace(host?.ToString()) &&
                 builder.TryGetValue("Database", out var database) &&
-                !string.IsNullOrWhiteSpace(database?.ToString());
+                !string.IsNullOrWhiteSpace(database?.ToString()) &&
+                (!deployment.IsHosted || deployment.PostgresHost is not null &&
+                    string.Equals(settings.Host, deployment.PostgresHost, StringComparison.OrdinalIgnoreCase) &&
+                    settings.Port == 5432 && settings.Database == "retailflow" && settings.Username == databaseUser &&
+                    !string.IsNullOrEmpty(settings.Password) && settings.SslMode == SslMode.VerifyFull);
         }
         catch (Exception error) when (error is ArgumentException or FormatException or OverflowException)
         {
@@ -151,15 +164,17 @@ public static class ServiceCollectionExtensions
 
     private static bool IsValidAuthority(string authority) =>
         Uri.TryCreate(authority, UriKind.Absolute, out var uri) &&
+        authority == authority.Trim() &&
         uri.Scheme == Uri.UriSchemeHttps &&
         uri.Host.Length > 0 &&
         uri.UserInfo.Length == 0 &&
         uri.Query.Length == 0 &&
         uri.Fragment.Length == 0;
 
-    private static bool IsValidMessagingUri(string connectionUri) =>
-        Uri.TryCreate(connectionUri, UriKind.Absolute, out var uri) &&
-        uri.Scheme is "amqp" or "amqps" &&
-        uri.Host.Length > 0 &&
-        uri.Fragment.Length == 0;
+    private static bool IsHostedIssuer(string authority) =>
+        Uri.TryCreate(authority, UriKind.Absolute, out var uri) && uri.IsDefaultPort &&
+        uri.AbsolutePath == "/" && authority.EndsWith('/') && uri.HostNameType == UriHostNameType.Dns &&
+        !uri.IsLoopback && !uri.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) &&
+        !uri.Host.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase) &&
+        !uri.Host.EndsWith(".test", StringComparison.OrdinalIgnoreCase);
 }

@@ -18,6 +18,8 @@ function Get-ImageAssessment {
         }
     )
     $high = @($findings | Where-Object Severity -in 'HIGH','CRITICAL')
+    # Never copy Trivy match text, snippets or the full image configuration into artifacts.
+    $secretMatches = @($Report.Results | ForEach-Object { $_.Secrets } | Where-Object { $null -ne $_ }).Count
     [ordered]@{
         name = $Name
         kind = $Kind
@@ -27,7 +29,8 @@ function Get-ImageAssessment {
         total = $findings.Count
         highCritical = $high.Count
         fixableHighCritical = @($high | Where-Object FixedVersion).Count
-        blocked = [bool]($Report.Metadata.OS.EOSL -or ($Kind -eq 'runtime' -and $high.Count))
+        secretMatches = $secretMatches
+        blocked = [bool]($Report.Metadata.OS.EOSL -or $secretMatches -or ($Kind -eq 'runtime' -and $high.Count))
         findings = $findings
     }
 }

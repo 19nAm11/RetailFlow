@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -11,13 +12,10 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    name: Build and test
+  repository-policy:
+    name: Repository and infrastructure policy
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    env:
-      NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
-
+    timeout-minutes: 12
     steps:
       - name: Check out the candidate revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,6 +31,45 @@ jobs:
       - name: Verify development infrastructure network isolation
         shell: pwsh
         run: ./tests/ci/infrastructure-network.tests.ps1
+      - name: Verify compiled Azure infrastructure and budget controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --proto '=https' \
+            https://github.com/Azure/bicep/releases/download/v0.50.24/bicep-linux-x64 -o bicep
+          echo '34ed5bae619f0f3ed2a131ea8b297a4a7236ca848ff31118a36732b52885a01f  bicep' | sha256sum --check
+          chmod +x bicep
+          cd "$GITHUB_WORKSPACE"
+          pwsh -NoProfile -File tests/ci/cloud-security.tests.ps1 -Bicep "$RUNNER_TEMP/bicep"
+      - name: Verify TRX and coverage gate failure handling
+        shell: pwsh
+        run: ./tests/ci/quality-gates.tests.ps1
+      - name: Verify staging deployment guard and release sequence
+        shell: pwsh
+        run: |
+          ./tests/ci/release-environments.tests.ps1
+          ./tests/ci/staging-recovery.tests.ps1
+          ./tests/ci/staging-deployment.tests.ps1
+      - name: Verify static frontend deployment and token gates
+        shell: pwsh
+        run: ./tests/ci/frontend-deployment.tests.ps1
+      - name: Verify scoped Azure cost evidence collection
+        shell: pwsh
+        run: ./tests/ci/cost-review.tests.ps1
+
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+
+    steps:
+      - name: Check out the candidate revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -65,9 +102,11 @@ jobs:
         shell: pwsh
         run: ./tests/ci/operational-logging.tests.ps1
 
-      - name: Verify TRX and coverage gate failure handling
-        shell: pwsh
-        run: ./tests/ci/quality-gates.tests.ps1
+      - name: Verify Docker for PostgreSQL and RabbitMQ Testcontainers
+        shell: bash
+        run: |
+          test "$(docker info --format '{{.OSType}}')" = linux
+          docker version --format 'Docker Engine {{.Server.Version}}'
 
       - name: Run all unit and integration tests and enforce coverage
         id: tests
@@ -87,6 +126,7 @@ jobs:
             TestResults/ci/**/business-gaps.json
             TestResults/order-concurrency/orders-*.json
           if-no-files-found: error
+          retention-days: 14
 
   frontend:
     name: Frontend and isolated browser tests
@@ -100,6 +140,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        id: node
         with:
           node-version: '24.24.0'
           cache: npm
@@ -120,7 +161,7 @@ jobs:
         working-directory: .
         shell: bash
         run: |
-          node --test --test-reporter=tap tests/load/workload.test.mjs tests/ci/frontend-gates.test.mjs | tee "$RUNNER_TEMP/node.tap"
+          node --test --test-reporter=tap tests/load/workload.test.mjs tests/ci/frontend-gates.test.mjs tests/ci/azure-host-boundary.test.mjs | tee "$RUNNER_TEMP/node.tap"
           grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/node.tap"
           grep -qx '# skipped 0' "$RUNNER_TEMP/node.tap"
           grep -qx '# todo 0' "$RUNNER_TEMP/node.tap"
@@ -129,6 +170,12 @@ jobs:
           npm test -- --reporter=default --reporter=json --outputFile.json=test-results/vitest.json
           node ../scripts/check-frontend-tests.mjs vitest test-results/vitest.json
       - run: npm exec -- playwright install --with-deps chromium --only-shell
+      - name: Verify the Azure production bundle over HTTPS in the SWA emulator
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/azure.json
+        run: |
+          npm run test:e2e:azure -- --reporter=dot,json
+          node ../scripts/check-frontend-tests.mjs azure test-results/azure.json
       - name: Chromium public, accessibility and authentication journeys
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/browser.json
@@ -141,6 +188,19 @@ jobs:
         run: |
           npm run test:e2e:stack -- --reporter=dot,json
           node ../scripts/check-frontend-tests.mjs stack test-results/stack.json
+      - name: Summarize frontend results without attachments or request data
+        id: frontend-summary
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        shell: bash
+        run: node ../scripts/check-frontend-tests.mjs --summary test-results > "$RUNNER_TEMP/retailflow-frontend-summary.json"
+      - name: Upload frontend test summary
+        if: ${{ !cancelled() && steps.frontend-summary.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retailflow-frontend-summary
+          path: ${{ runner.temp }}/retailflow-frontend-summary.json
+          if-no-files-found: error
+          retention-days: 14
 
   supply-chain:
     name: Dependency pins and runtime image audit
@@ -158,6 +218,9 @@ jobs:
       - name: Test image gate behavior
         shell: pwsh
         run: ./tests/ci/image-policy.tests.ps1
+      - name: Test immutable registry publication behavior
+        shell: pwsh
+        run: ./tests/ci/registry-publication.tests.ps1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -168,6 +231,7 @@ jobs:
       - name: Prepare isolated production outputs
         run: |
           dotnet restore RetailFlow.slnx --locked-mode
+          dotnet tool restore
           npm --prefix frontend ci --include=dev
           npm --prefix frontend run build
           bash scripts/scan-secrets.sh frontend
@@ -176,7 +240,21 @@ jobs:
         run: ./scripts/build-images.ps1
       - name: Verify constrained runtime startup and HTTP boundaries
         shell: pwsh
-        run: ./tests/ci/runtime-images.tests.ps1
+        run: |
+          ./tests/ci/runtime-images.tests.ps1
+          ./tests/ci/api-container.tests.ps1
+          ./tests/ci/api-container.tests.ps1 -StagingTls
+          ./tests/ci/api-container.tests.ps1 -DemoTls
+          ./tests/ci/worker-container.tests.ps1
+      - name: Rehearse the release migration on disposable PostgreSQL 18
+        shell: pwsh
+        run: ./tests/ci/migration-deployment.tests.ps1
+      - name: Verify staging smoke safeguards and consumer receipt checks
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          docker build --tag retailflow-staging-smoke:candidate deploy/azure/staging-smoke
+          ./tests/ci/post-deployment-smoke.tests.ps1
       - name: Install checksum-verified Trivy
         run: bash scripts/install-trivy.sh
       - name: Scan final images, bases and development services
@@ -194,18 +272,21 @@ jobs:
 
   quality-gate:
     name: PR quality gate
-    needs: [build-and-test, frontend, supply-chain]
+    needs: [repository-policy, build-and-test, frontend, supply-chain]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Require every mandatory job to succeed
+        shell: bash
         env:
+          REPOSITORY_POLICY: ${{ needs.repository-policy.result }}
           BACKEND: ${{ needs.build-and-test.result }}
           FRONTEND: ${{ needs.frontend.result }}
           SUPPLY_CHAIN: ${{ needs.supply-chain.result }}
         run: |
-          echo "Backend $BACKEND | Frontend $FRONTEND | Supply chain $SUPPLY_CHAIN"
+          echo "Repository policy $REPOSITORY_POLICY | Backend $BACKEND | Frontend $FRONTEND | Supply chain $SUPPLY_CHAIN"
+          test "$REPOSITORY_POLICY" = success
           test "$BACKEND" = success
           test "$FRONTEND" = success
           test "$SUPPLY_CHAIN" = success

@@ -1,0 +1,6 @@
+#!/bin/sh
+if [ "${SMOKE_TEST_SCENARIO:-}" = missing-receipt ]; then
+    if [ -f /tmp/retailflow-smoke-test-time ]; then echo 300; else touch /tmp/retailflow-smoke-test-time; echo 100; fi
+else
+    exec /bin/date "$@"
+fi

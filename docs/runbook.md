@@ -138,6 +138,8 @@ psql -X -d 'service=retailflow-monitor' -v migration_history=1 -f scripts/postgr
 
 The observer needs explicit access to migration history. Compare the history with the exact release and inspect the observed schema, lock waits, and migrator grants before choosing a fix. A missing history row cannot establish what happened to every statement. Applying a migration, executing rollback SQL, or restoring a backup is **data-changing**. Use the separate migrator identity and the reviewed [migration procedure](ef-core.md). Verify migration history, runtime grants, API readiness, and the affected business operation before resuming rollout.
 
+For a staging application release failure, check the previous API and Worker images against the current schema and queued events. Use the [application rollback runbook](application-rollback.md) for the image-only procedure and verification.
+
 ## Close an incident
 
 1. Record the affected environment, UTC start and end, release, symptoms, user impact, and relevant correlation or event IDs. Keep sensitive evidence in the restricted incident record.
