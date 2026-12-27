@@ -46,6 +46,47 @@ Test-References Topology $false @{ Messaging__ConnectionUri='retailflow-topology
 Test-References Recovery $false @{ Database__ConnectionString='retailflow-recovery-db'; Messaging__ConnectionUri='retailflow-recovery-amqp' }
 Test-References Rebuild $false @{ Database__ConnectionString='retailflow-rebuild-db' }
 
+function Assert-AzureOidcVerification([string]$Text) {
+    # Match the complete privileged workflow so new triggers, jobs, inputs or steps require review.
+    $approved = @'
+name: Verify Azure OIDC
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+'@
+    $jobs = [ordered]@{
+        'verify-acr-publisher' = @('Verify ACR Publisher Identity', 'registry-publication')
+        'verify-staging' = @('Verify Staging Identity', 'staging')
+    }
+    $jobTemplate = @'
+  {0}:
+    name: {1}
+    runs-on: ubuntu-24.04
+    environment: {2}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Azure Login
+        uses: Azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{{{ vars.AZURE_CLIENT_ID }}}}
+          tenant-id: ${{{{ vars.AZURE_TENANT_ID }}}}
+          subscription-id: ${{{{ vars.AZURE_SUBSCRIPTION_ID }}}}
+          audience: api://AzureADTokenExchange
+      - name: Verify Azure Identity
+        run: az account show --query "{{name:name,id:id}}" -o table
+'@
+    foreach ($job in $jobs.GetEnumerator()) {
+        $approved += "`n" + ($jobTemplate -f $job.Key, $job.Value[0], $job.Value[1])
+    }
+    $normalized = ($Text -split "`n" | Where-Object { $_ -match '\S' }) -join "`n"
+    if ($normalized -cne $approved.Replace("`r", '')) {
+        throw 'Azure OIDC verification must match the approved manual, read-only workflow and isolated job permissions.'
+    }
+}
+
 # Require the repository's block style for grants. Test jobs cannot federate.
 function Assert-WorkflowPermissions([string]$Name, [string]$Yaml) {
     $allowed = switch -CaseSensitive ($Name) {
@@ -54,6 +95,10 @@ function Assert-WorkflowPermissions([string]$Name, [string]$Yaml) {
     }
     $text = $Yaml.Replace("`r", '')
     if ($text -match 'pull_request_target|write-all') { throw "Unsafe workflow trigger or grant in $Name" }
+    if ($Name -ceq 'verify-azure-oidc.yml') {
+        Assert-AzureOidcVerification $text
+        return
+    }
     if (!$allowed) {
         if ($text -cnotmatch '(?m)^permissions:\n  contents: read$' -or
             $text -match '\bid-token\b|:\s*["'']?write\b|azure/login@') {
@@ -130,6 +175,22 @@ foreach ($candidate in $rejected) {
     throw 'An unsafe staging workflow passed the permission guard.'
 }
 $ci = Get-Content "$root/.github/workflows/ci.yml" -Raw
+$oidc = Get-Content "$root/.github/workflows/verify-azure-oidc.yml" -Raw
+$unsafeOidc = @(
+    $oidc.Replace('workflow_dispatch:', 'pull_request:')
+    $oidc.Replace('workflow_dispatch:', "workflow_dispatch:`n  push:")
+    $oidc.Replace('permissions: {}', "permissions:`n  contents: read")
+    $oidc.Replace('contents: read', 'contents: write')
+    $oidc.Replace('environment: staging', 'environment: registry-publication')
+    $oidc.Replace('az account show', 'az group delete')
+    $oidc.Replace('# v3.1.1', '# v3.1.0')
+    "$oidc`n      - run: az account show"
+)
+foreach ($candidate in $unsafeOidc) {
+    try { Assert-WorkflowPermissions 'verify-azure-oidc.yml' $candidate }
+    catch { continue }
+    throw 'An altered Azure OIDC verification workflow passed the policy guard.'
+}
 foreach ($grant in 'id-token: write', 'contents: write', 'uses: Azure/login@main') {
     try { Assert-WorkflowPermissions 'ci.yml' "$ci`n    $grant" }
     catch { continue }
