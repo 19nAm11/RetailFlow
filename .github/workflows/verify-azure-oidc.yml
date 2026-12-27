@@ -21,11 +21,20 @@ jobs:
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
+          allow-no-subscriptions: true
 
-      - name: Verify Azure Identity
-        run: az account show --query "{name:name,id:id}" -o table
+      - name: Verify Azure ARM token acquisition
+        shell: bash
+        run: |
+          expires_on=$(az account get-access-token \
+            --resource https://management.azure.com/ \
+            --query expiresOn \
+            --output tsv)
+
+          test -n "$expires_on"
+          echo "Azure OIDC authentication succeeded."
+          echo "ARM token expires at: $expires_on"
 
   verify-staging:
     name: Verify Staging Identity
@@ -42,8 +51,17 @@ jobs:
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           audience: api://AzureADTokenExchange
+          allow-no-subscriptions: true
 
-      - name: Verify Azure Identity
-        run: az account show --query "{name:name,id:id}" -o table
+      - name: Verify Azure ARM token acquisition
+        shell: bash
+        run: |
+          expires_on=$(az account get-access-token \
+            --resource https://management.azure.com/ \
+            --query expiresOn \
+            --output tsv)
+
+          test -n "$expires_on"
+          echo "Azure OIDC authentication succeeded."
+          echo "ARM token expires at: $expires_on"

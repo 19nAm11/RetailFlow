@@ -73,10 +73,18 @@ jobs:
         with:
           client-id: ${{{{ vars.AZURE_CLIENT_ID }}}}
           tenant-id: ${{{{ vars.AZURE_TENANT_ID }}}}
-          subscription-id: ${{{{ vars.AZURE_SUBSCRIPTION_ID }}}}
           audience: api://AzureADTokenExchange
-      - name: Verify Azure Identity
-        run: az account show --query "{{name:name,id:id}}" -o table
+          allow-no-subscriptions: true
+      - name: Verify Azure ARM token acquisition
+        shell: bash
+        run: |
+          expires_on=$(az account get-access-token \
+            --resource https://management.azure.com/ \
+            --query expiresOn \
+            --output tsv)
+          test -n "$expires_on"
+          echo "Azure OIDC authentication succeeded."
+          echo "ARM token expires at: $expires_on"
 '@
     foreach ($job in $jobs.GetEnumerator()) {
         $approved += "`n" + ($jobTemplate -f $job.Key, $job.Value[0], $job.Value[1])
@@ -182,7 +190,10 @@ $unsafeOidc = @(
     $oidc.Replace('permissions: {}', "permissions:`n  contents: read")
     $oidc.Replace('contents: read', 'contents: write')
     $oidc.Replace('environment: staging', 'environment: registry-publication')
-    $oidc.Replace('az account show', 'az group delete')
+    $oidc.Replace('az account get-access-token', 'az group delete')
+    $oidc.Replace('allow-no-subscriptions: true', 'allow-no-subscriptions: false')
+    $oidc.Replace('allow-no-subscriptions: true', 'subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}')
+    $oidc.Replace('--query expiresOn', '--query accessToken')
     $oidc.Replace('# v3.1.1', '# v3.1.0')
     "$oidc`n      - run: az account show"
 )
