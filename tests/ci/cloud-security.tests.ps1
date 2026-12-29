@@ -197,3 +197,5 @@ foreach ($alert in $budget.properties.notifications.GetEnumerator()) {
     }
 }
 'Compiled the resource-group budget and verified the actual and forecast alert thresholds.'
+
+& "$PSScriptRoot/database-init-infra.tests.ps1" -Bicep $Bicep

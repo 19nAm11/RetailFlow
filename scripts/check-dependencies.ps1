@@ -25,9 +25,14 @@ if ($workerStages.Count -ne 4 -or
     $workerStages[3] -cnotmatch '^FROM mcr\.microsoft\.com/dotnet/aspnet:10\.[\w.-]+@sha256:[0-9a-f]{64} AS runtime$') {
     throw 'Expected digest-pinned .NET 10 Worker SDK and runtime stages.'
 }
-foreach ($utility in 'migration','staging-smoke') {
+foreach ($utility in 'migration','staging-smoke','database-init') {
     $base = @(Get-Content "$root/deploy/azure/$utility/Dockerfile" | Where-Object { $_ -match '^\s*FROM\s' })
-    if ($base.Count -ne 1 -or $base[0] -cnotmatch '^FROM postgres:[\w.-]+@sha256:[0-9a-f]{64}$') {
+    $pattern = if ($utility -eq 'database-init') {
+        '^FROM docker\.io/library/postgres:18\.\d+[\w.-]*@sha256:[0-9a-f]{64}$'
+    } else {
+        '^FROM postgres:[\w.-]+@sha256:[0-9a-f]{64}$'
+    }
+    if ($base.Count -ne 1 -or $base[0] -cnotmatch $pattern) {
         throw "Pin the $utility PostgreSQL client base by digest."
     }
 }
