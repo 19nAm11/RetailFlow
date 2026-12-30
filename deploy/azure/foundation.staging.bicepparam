@@ -2,7 +2,9 @@ using './foundation.bicep'
 
 param targetProfile = 'staging'
 
-param location = 'eastus2'
+param location = 'westus3'
+param postgresSku = 'Standard_B2als_v2'
+
 param vnetCidr = '10.85.0.0/23'
 param appSubnetCidr = '10.85.0.0/26'
 param databaseSubnetCidr = '10.85.0.64/28'

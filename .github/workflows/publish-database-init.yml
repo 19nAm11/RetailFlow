@@ -1,0 +1,132 @@
+name: Publish staging database initializer to ACR
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: retailflow-acr-publication
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == '19nAm11/RetailFlow' && github.event.repository.fork == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      manifest_digest: ${{ steps.bundle.outputs.manifest_digest }}
+      artifact_name: ${{ steps.bundle.outputs.artifact_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the committed source for secrets
+        run: bash scripts/scan-secrets.sh repository
+      - name: Build the initializer from the selected commit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$' -or (git rev-parse HEAD) -cne $env:GITHUB_SHA -or
+              (git status --porcelain --untracked-files=all)) { throw 'Expected a clean checkout of the dispatch SHA.' }
+          $context = "$env:RUNNER_TEMP/database-init-context"
+          ./scripts/prepare-database-init.ps1 -OutputDirectory $context
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$env:GITHUB_SHA" `
+            --tag retailflow-db-init:candidate $context
+      - name: Install checksum-verified Trivy
+        run: bash scripts/install-trivy.sh
+      - name: Audit the initializer image
+        shell: pwsh
+        run: ./scripts/scan-images.ps1 -Trivy "$env:RUNNER_TEMP/trivy" -DatabaseInit -ReportDirectory "$env:RUNNER_TEMP/database-init-scans"
+      - name: Package scanned images and transfer checksums
+        id: bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/database-init-context/review.sha256" -Destination "$env:RUNNER_TEMP/database-init-scans"
+          $digest = ./scripts/registry-build-artifact.ps1 -Export -Component database-init `
+            -Revision $env:GITHUB_SHA -Directory "$env:RUNNER_TEMP/registry-build" `
+            -ScanDirectory "$env:RUNNER_TEMP/database-init-scans"
+          Add-Content $env:GITHUB_OUTPUT "manifest_digest=$digest"
+          Add-Content $env:GITHUB_OUTPUT "artifact_name=database-init-build-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_SHA"
+      - name: Retain the verified build bundle for this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.bundle.outputs.artifact_name }}
+          path: ${{ runner.temp }}/registry-build/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == '19nAm11/RetailFlow' && github.event.repository.fork == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: registry-publication
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      RETAILFLOW_REGISTRY_APPROVAL_MODE: ${{ vars.RETAILFLOW_REGISTRY_APPROVAL_MODE }}
+      MANIFEST_DIGEST: ${{ needs.build.outputs.manifest_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check and record the registry approval mode
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $policy = @{ Environments = 'registry-publication' }
+          switch -CaseSensitive ([string]$env:RETAILFLOW_REGISTRY_APPROVAL_MODE) {
+            '' { }
+            'solo-maintainer' { $policy.SoloMaintainer = $true }
+            default { throw 'Invalid registry approval mode.' }
+          }
+          ./scripts/test-release-environments.ps1 @policy
+      - name: Download the build from this workflow run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: ${{ runner.temp }}/registry-build
+      - name: Verify the downloaded checksums before Azure login
+        shell: pwsh
+        run: ./scripts/registry-build-artifact.ps1 -Import -Component database-init -Revision $env:GITHUB_SHA -Directory "$env:RUNNER_TEMP/registry-build" -ManifestDigest $env:MANIFEST_DIGEST
+      - name: Sign in to Azure with workload identity federation
+        uses: Azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+      - name: Publish and verify immutable tags
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $receipt = ./scripts/publish-images.ps1 -DatabaseInit -RegistryName rfdemockmuhabte5aqa `
+            -ResourceGroup rg-retailflow-staging -ScanReportDirectory "$env:RUNNER_TEMP/registry-build"
+          $publication = $receipt | ConvertFrom-Json
+          $mode = if ($env:RETAILFLOW_REGISTRY_APPROVAL_MODE -ceq 'solo-maintainer') { 'solo-maintainer' } else { 'independent-review' }
+          $publication | Add-Member -NotePropertyName approvalMode -NotePropertyValue $mode
+          $publication | Add-Member -NotePropertyName buildManifestSha256 -NotePropertyValue $env:MANIFEST_DIGEST
+          $publication | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$env:RUNNER_TEMP/database-init-publication.json"
+      - name: Retain publication receipt and scan evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: database-init-publication-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/database-init-publication.json
+            ${{ runner.temp }}/registry-build/manifest.json
+            ${{ runner.temp }}/registry-build/db-init.json
+            ${{ runner.temp }}/registry-build/scanner.txt
+            ${{ runner.temp }}/registry-build/review.sha256
+          if-no-files-found: error
+          retention-days: 30

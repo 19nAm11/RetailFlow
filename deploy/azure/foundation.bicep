@@ -42,6 +42,7 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
   tags: tags
   properties: {
     addressSpace: { addressPrefixes: [vnetCidr] }
+    privateEndpointVNetPolicies: 'Disabled'
     subnets: [
       {
         name: 'apps'
@@ -52,10 +53,24 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
       }
       {
         name: 'postgres'
-        properties: {
-          addressPrefix: databaseSubnetCidr
-          delegations: [{ name: 'postgres-flexible-server', properties: { serviceName: 'Microsoft.DBforPostgreSQL/flexibleServers' } }]
-        }
+          properties: {
+            addressPrefix: databaseSubnetCidr
+
+            serviceEndpoints: [
+              {
+                service: 'Microsoft.Storage'
+              }
+            ]
+
+            delegations: [
+              {
+                name: 'postgres-flexible-server'
+                properties: {
+                  serviceName: 'Microsoft.DBforPostgreSQL/flexibleServers'
+                }
+              }
+            ]
+          }
       }
       {
         name: 'private-endpoints'

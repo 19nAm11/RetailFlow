@@ -15,22 +15,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    if: github.ref == 'refs/heads/main' && github.repository == '19nAm11/RetailFlow' && github.event.repository.fork == false
+  build:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == '19nAm11/RetailFlow' && github.event.repository.fork == false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: registry-publication
     permissions:
       contents: read
-      id-token: write
-    env:
-      REGISTRY_NAME: ${{ vars.AZURE_ACR_NAME }}
-      REGISTRY_GROUP: ${{ vars.AZURE_ACR_RESOURCE_GROUP }}
-      RELEASE_TAG: ${{ inputs.release_tag }}
-      AZURE_CORE_OUTPUT: none
+    outputs:
+      manifest_digest: ${{ steps.bundle.outputs.manifest_digest }}
+      artifact_name: ${{ steps.bundle.outputs.artifact_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Scan the committed source for secrets
@@ -46,9 +43,63 @@ jobs:
       - name: Audit both backend images
         shell: pwsh
         run: ./scripts/scan-images.ps1 -Trivy "$env:RUNNER_TEMP/trivy" -BackendOnly -ReportDirectory "$env:RUNNER_TEMP/publication-scans"
-      - name: Check main and publication environment protections
+      - name: Package scanned images and transfer checksums
+        id: bundle
         shell: pwsh
-        run: ./scripts/test-release-environments.ps1 -Environments registry-publication
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $digest = ./scripts/registry-build-artifact.ps1 -Export -Component backend `
+            -Revision $env:GITHUB_SHA -Directory "$env:RUNNER_TEMP/registry-build" `
+            -ScanDirectory "$env:RUNNER_TEMP/publication-scans"
+          Add-Content $env:GITHUB_OUTPUT "manifest_digest=$digest"
+          Add-Content $env:GITHUB_OUTPUT "artifact_name=backend-build-$env:GITHUB_RUN_ATTEMPT-$env:GITHUB_SHA"
+      - name: Retain the verified build bundle for this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.bundle.outputs.artifact_name }}
+          path: ${{ runner.temp }}/registry-build/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == '19nAm11/RetailFlow' && github.event.repository.fork == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: registry-publication
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      RETAILFLOW_REGISTRY_APPROVAL_MODE: ${{ vars.RETAILFLOW_REGISTRY_APPROVAL_MODE }}
+      MANIFEST_DIGEST: ${{ needs.build.outputs.manifest_digest }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check and record the registry approval mode
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $policy = @{ Environments = 'registry-publication' }
+          switch -CaseSensitive ([string]$env:RETAILFLOW_REGISTRY_APPROVAL_MODE) {
+            '' { }
+            'solo-maintainer' { $policy.SoloMaintainer = $true }
+            default { throw 'Invalid registry approval mode.' }
+          }
+          ./scripts/test-release-environments.ps1 @policy
+      - name: Download the build from this workflow run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: ${{ runner.temp }}/registry-build
+      - name: Verify the downloaded checksums before Azure login
+        shell: pwsh
+        run: ./scripts/registry-build-artifact.ps1 -Import -Component backend -Revision $env:GITHUB_SHA -Directory "$env:RUNNER_TEMP/registry-build" -ManifestDigest $env:MANIFEST_DIGEST
       - name: Sign in to Azure with workload identity federation
         uses: Azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
@@ -59,17 +110,23 @@ jobs:
       - name: Publish and verify immutable tags
         shell: pwsh
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          az acr login --name $env:REGISTRY_NAME
-          $receipt = ./scripts/publish-images.ps1 -RegistryName $env:REGISTRY_NAME -ResourceGroup $env:REGISTRY_GROUP `
-            -ScanReportDirectory "$env:RUNNER_TEMP/publication-scans" -ReleaseTag $env:RELEASE_TAG
-          $receipt | Set-Content -LiteralPath "$env:RUNNER_TEMP/registry-publication.json"
+          $ErrorActionPreference = 'Stop'
+          $receipt = ./scripts/publish-images.ps1 -ManualRegistryPublication -RegistryName rfdemockmuhabte5aqa `
+            -ResourceGroup rg-retailflow-staging -ScanReportDirectory "$env:RUNNER_TEMP/registry-build" -ReleaseTag $env:RELEASE_TAG
           $publication = $receipt | ConvertFrom-Json
-          foreach ($image in $publication.images) { Add-Content $env:GITHUB_STEP_SUMMARY "- ``$($image.reference)``" }
-      - name: Retain verified publication receipt
+          $mode = if ($env:RETAILFLOW_REGISTRY_APPROVAL_MODE -ceq 'solo-maintainer') { 'solo-maintainer' } else { 'independent-review' }
+          $publication | Add-Member -NotePropertyName approvalMode -NotePropertyValue $mode
+          $publication | Add-Member -NotePropertyName buildManifestSha256 -NotePropertyValue $env:MANIFEST_DIGEST
+          $publication | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$env:RUNNER_TEMP/registry-publication.json"
+      - name: Retain publication receipt and scan evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: registry-publication-${{ github.sha }}
-          path: ${{ runner.temp }}/registry-publication.json
+          path: |
+            ${{ runner.temp }}/registry-publication.json
+            ${{ runner.temp }}/registry-build/manifest.json
+            ${{ runner.temp }}/registry-build/api.json
+            ${{ runner.temp }}/registry-build/worker.json
+            ${{ runner.temp }}/registry-build/scanner.txt
           if-no-files-found: error
           retention-days: 30
