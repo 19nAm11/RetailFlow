@@ -110,6 +110,9 @@ if ($credential.Count -ne 1 -or $credential[0].condition -cne "[variables('feder
 $assignments = @($federation.resources | Where-Object type -like '*/roleAssignments')
 $registryGrant = @($assignments | Where-Object { $_.scope -match '/registries' })
 if ($registryGrant.Count -ne 1 -or $registryGrant[0].scope -notmatch "Microsoft.ContainerRegistry/registries'.+variables\('registryName'\)" -or
+    $v.publishesImages -cne "[equals(parameters('githubEnvironment'), 'registry-publication')]" -or
+    $v.deploysApps -cne "[and(not(variables('publishesImages')), equals(resourceGroup().name, format('rg-retailflow-{0}', parameters('githubEnvironment'))))]" -or
+    $v.deploysStaging -cne "[and(variables('deploysApps'), equals(parameters('githubEnvironment'), 'staging'))]" -or
     ($v.publisherRoleIds -join ',') -cne '8311e382-0749-4cb8-b61a-304f252e45ec,577a9874-89fd-4f24-9dbd-b5034d0ad23a' -or
     $registryGrant[0].properties.roleDefinitionId -notmatch "subscriptionResourceId\('Microsoft.Authorization/roleDefinitions'.+publisherRoleIds") {
     throw 'Publisher can receive only the reviewed registry-scoped upload and import roles.'

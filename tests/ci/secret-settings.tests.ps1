@@ -133,7 +133,7 @@ function Assert-ManualRegistryPublication([string]$Name, [string]$Text, [hashtab
         '^          \./scripts/test-release-environments\.ps1 @policy$'
         '^        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8\.0\.2\n        with:\n          name: \$\{\{ needs\.build\.outputs\.artifact_name \}\}\n          path: \$\{\{ runner\.temp \}\}/registry-build$'
         ('^        run: \./scripts/registry-build-artifact\.ps1 -Import -Component ' + $component + ' -Revision \$env:GITHUB_SHA -Directory "\$env:RUNNER_TEMP/registry-build" -ManifestDigest \$env:MANIFEST_DIGEST$')
-        '^        uses: Azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3\.1\.1\n        with:\n          client-id: \$\{\{ vars\.AZURE_CLIENT_ID \}\}\n          tenant-id: \$\{\{ vars\.AZURE_TENANT_ID \}\}\n          subscription-id: \$\{\{ vars\.AZURE_SUBSCRIPTION_ID \}\}\n          audience: api://AzureADTokenExchange$'
+        '^        uses: Azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3\.1\.1\n        with:\n          client-id: \$\{\{ vars\.AZURE_CLIENT_ID \}\}\n          tenant-id: \$\{\{ vars\.AZURE_TENANT_ID \}\}\n          audience: api://AzureADTokenExchange\n          allow-no-subscriptions: true$'
         ('^\s+\$\w+ = \./scripts/publish-images\.ps1 -' + $mode + ' -RegistryName rfdemockmuhabte5aqa ')
     )
     foreach ($check in @(@{job=$Jobs.build; steps=$buildSteps}, @{job=$Jobs.publish; steps=$publishSteps})) {
@@ -149,7 +149,9 @@ function Assert-ManualRegistryPublication([string]$Name, [string]$Text, [hashtab
     if ($Text -cnotmatch '(?m)^      RETAILFLOW_REGISTRY_APPROVAL_MODE: \$\{\{ vars\.RETAILFLOW_REGISTRY_APPROVAL_MODE \}\}$' -or
         !$Jobs.publish.Contains("'solo-maintainer' { " + '$policy.SoloMaintainer = $true }') -or
         $Jobs.publish -cnotmatch '(?m)^      MANIFEST_DIGEST: \$\{\{ needs\.build\.outputs\.manifest_digest \}\}$' -or
-        $Jobs.publish -cnotmatch '(?m)^            -ResourceGroup rg-retailflow-staging -ScanReportDirectory "\$env:RUNNER_TEMP/registry-build"(?: -ReleaseTag \$env:RELEASE_TAG)?$' -or
+        $Jobs.publish -match '(?m)^\s*subscription-id:' -or
+        $Jobs.publish -cnotmatch '(?m)^      RETAILFLOW_ACR_SUBSCRIPTION_ID: \$\{\{ vars\.AZURE_SUBSCRIPTION_ID \}\}$' -or
+        $Jobs.publish -cnotmatch '(?m)^            -ResourceGroup rg-retailflow-staging -SubscriptionId \$env:RETAILFLOW_ACR_SUBSCRIPTION_ID `\n            -ScanReportDirectory "\$env:RUNNER_TEMP/registry-build"(?: -ReleaseTag \$env:RELEASE_TAG)?$' -or
         [regex]::Matches($Text, '(?m)^\s*(?:- )?uses:').Count -ne 6 -or
         [regex]::Matches($Text, '(?m)^          ref: \$\{\{ github\.sha \}\}\s*$').Count -ne 2 -or
         [regex]::Matches($Jobs.publish, '(?m)^        run:').Count -ne 3) {
@@ -275,6 +277,24 @@ foreach ($candidate in $unsafeDatabaseInit) {
     try { Assert-WorkflowPermissions 'publish-database-init.yml' $candidate }
     catch { continue }
     throw 'An unsafe database initializer publication workflow passed the policy guard.'
+}
+foreach ($name in 'publish-images.yml','publish-database-init.yml') {
+    $manualPublisher = Get-Content "$root/.github/workflows/$name" -Raw
+    $rejectedOidc = @(
+        $manualPublisher.Replace('allow-no-subscriptions: true', 'allow-no-subscriptions: false')
+        $manualPublisher.Replace('allow-no-subscriptions: true', 'subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}')
+        $manualPublisher.Replace('audience: api://AzureADTokenExchange', 'audience: unreviewed')
+        $manualPublisher.Replace('vars.AZURE_CLIENT_ID', 'vars.OTHER_CLIENT_ID')
+        $manualPublisher.Replace('vars.AZURE_TENANT_ID', 'vars.OTHER_TENANT_ID')
+        $manualPublisher.Replace('RETAILFLOW_ACR_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}', 'RETAILFLOW_ACR_SUBSCRIPTION_ID: unreviewed')
+        $manualPublisher.Replace('workflow_dispatch:', "workflow_dispatch:`n  push:")
+        $manualPublisher.Replace('refs/heads/main', 'refs/heads/unreviewed')
+    )
+    foreach ($candidate in $rejectedOidc) {
+        try { Assert-WorkflowPermissions $name $candidate }
+        catch { continue }
+        throw "An unsafe tenant-only publisher configuration passed in $name."
+    }
 }
 $ci = Get-Content "$root/.github/workflows/ci.yml" -Raw
 $oidc = Get-Content "$root/.github/workflows/verify-azure-oidc.yml" -Raw

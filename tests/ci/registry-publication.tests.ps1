@@ -62,12 +62,36 @@ function az {
         if ($args[$index] -like '--*') { $values[$args[$index]] = $args[$index + 1] }
     }
     $imageRef = $values['--image']
+    if ($args[0] -eq 'rest') {
+        if ($values['--method'] -cne 'get' -or
+            $values['--uri'] -cne "https://management.azure.com${registryId}?api-version=2025-11-01" -or $values['--subscription']) {
+            throw 'Expected a tenant-context ARM GET on the exact staging registry.'
+        }
+        if ($fixture.deniedMetadata) { throw 'Simulated ARM 403.' }
+        $fixture.metadataRead = $true
+        @{ id = $registryId; loginServer = $registry; adminUserEnabled = [bool]$fixture.adminEnabled } | ConvertTo-Json -Compress
+        return
+    }
+    if ($args[0] -eq 'account') {
+        if (!$fixture.metadataRead) { throw 'Subscription discovery ran before the registry read.' }
+        if ($args[1] -eq 'list' -and '--refresh' -cin $args) {
+            if ($fixture.failedRefresh) { throw 'Simulated subscription discovery error.' }
+            if (!$fixture.noSubscription) { $options.SubscriptionId.ToString() }
+            return
+        }
+        if ($args[1] -eq 'set' -and $values['--subscription'] -eq $options.SubscriptionId -and !$fixture.noSubscription) {
+            $fixture.subscriptionSet = $true
+            return
+        }
+        throw 'Unexpected subscription selection.'
+    }
     if ($args[1] -eq 'show') {
         @{ id = $registryId; loginServer = $registry; adminUserEnabled = [bool]$fixture.adminEnabled } | ConvertTo-Json -Compress
         return
     }
     if ($args[1] -eq 'login') {
-        if (($args -join ' ') -cne 'acr login --name rfdemockmuhabte5aqa --only-show-errors --output none') {
+        if (!$fixture.subscriptionSet -or ($args -join ' ') -cne
+            'acr login --name rfdemockmuhabte5aqa --resource-group rg-retailflow-staging --only-show-errors --output none') {
             throw 'Expected Azure CLI session authentication without exposed token or credentials.'
         }
         $fixture.calls.Add('acr login')
@@ -208,6 +232,23 @@ try {
     $options.ResourceGroup = 'rg-retailflow-staging'
     $registry = 'rfdemockmuhabte5aqa.azurecr.io'
     $registryId = '/subscriptions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/resourceGroups/rg-retailflow-staging/providers/Microsoft.ContainerRegistry/registries/rfdemockmuhabte5aqa'
+    $options.Remove('DatabaseInit')
+    $options.ManualRegistryPublication = $true
+    $fixture = New-Fixture
+    Assert-Refused 'requires the approved staging ACR subscription ID'
+    $options.SubscriptionId = [guid]'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+    foreach ($mode in 'ManualRegistryPublication','DatabaseInit') {
+        $options.Remove('ManualRegistryPublication')
+        $options.Remove('DatabaseInit')
+        $options[$mode] = $true
+        foreach ($failure in 'deniedMetadata','noSubscription','failedRefresh') {
+            $fixture = New-Fixture
+            $fixture[$failure] = $true
+            $message = if ($failure -eq 'deniedMetadata') { 'Microsoft.ContainerRegistry/registries/read' } else { 'Hold publication' }
+            Assert-Refused $message
+            if ($fixture.calls.Count -or $fixture.subscriptionSet) { throw 'Failed preflight attempted publication.' }
+        }
+    }
     $options.Remove('DatabaseInit')
     $options.ManualRegistryPublication = $true
     $fixture = New-Fixture
