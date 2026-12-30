@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9]{5,50}$')][string]$RegistryName,
     [Parameter(Mandatory)][string]$ResourceGroup,
     [Parameter(Mandatory)][string]$ScanReportDirectory,
+    [guid]$SubscriptionId,
     [AllowEmptyString()][ValidateLength(0,80)]
     [ValidatePattern('^$|^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$')]
     [string]$ReleaseTag = '',
@@ -21,6 +22,9 @@ if ($DatabaseInit -and ($StagingRelease -or $ReleaseTag)) {
 if ($requiresStagingRegistry -and ($StagingRelease -or
     $RegistryName -cne 'rfdemockmuhabte5aqa' -or $ResourceGroup -cne 'rg-retailflow-staging')) {
     throw 'Manual publication requires the staging registry.'
+}
+if ($requiresStagingRegistry -and (!$SubscriptionId -or $SubscriptionId -eq [guid]::Empty)) {
+    throw 'Manual publication requires the approved staging ACR subscription ID.'
 }
 $reports = (Resolve-Path -LiteralPath $ScanReportDirectory).Path
 $root = Split-Path -Parent $PSScriptRoot
@@ -45,13 +49,38 @@ try {
     $tags = @($revision)
     if ($ReleaseTag) { $tags += $ReleaseTag }
 
-    $registry = az acr show --name $RegistryName --resource-group $ResourceGroup `
-        --query '{id:id,loginServer:loginServer,adminUserEnabled:adminUserEnabled}' --only-show-errors --output json | ConvertFrom-Json
+    if ($requiresStagingRegistry) {
+        # An explicit ARM URL can be read with the tenant-only session, independent of CLI subscription discovery.
+        $registryId = "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroup/providers/Microsoft.ContainerRegistry/registries/$RegistryName"
+        try {
+            $registry = az rest --method get --uri "https://management.azure.com${registryId}?api-version=2025-11-01" `
+                --query '{id:id,loginServer:properties.loginServer,adminUserEnabled:properties.adminUserEnabled}' `
+                --only-show-errors --output json | ConvertFrom-Json
+        } catch {
+            throw "Could not read the staging ACR metadata at $registryId. Verify Microsoft.ContainerRegistry/registries/read at that resource scope before proceeding."
+        }
+    } else {
+        $registry = az acr show --name $RegistryName --resource-group $ResourceGroup `
+            --query '{id:id,loginServer:loginServer,adminUserEnabled:adminUserEnabled}' --only-show-errors --output json | ConvertFrom-Json
+    }
     if (!$registry.id -or $registry.loginServer -cnotmatch '^[a-z0-9.-]+$') { throw 'Could not resolve the target registry.' }
     if ($requiresStagingRegistry -and ($registry.loginServer -cne 'rfdemockmuhabte5aqa.azurecr.io' -or
-        $registry.id -notmatch '^/subscriptions/[0-9a-f-]{36}/resourceGroups/rg-retailflow-staging/providers/Microsoft\.ContainerRegistry/registries/rfdemockmuhabte5aqa$' -or
+        $registry.id -ne $registryId -or
         $registry.adminUserEnabled -isnot [bool] -or $registry.adminUserEnabled)) {
         throw 'Manual publication requires the approved staging ACR with admin authentication disabled.'
+    }
+    if ($requiresStagingRegistry) {
+        # Existing ACR CLI commands need a real subscription context, especially ARM-side import.
+        try {
+            $available = @(az account list --refresh --query "[?id=='$SubscriptionId' && state=='Enabled'].id" `
+                --only-show-errors --output tsv)
+        } catch {
+            throw 'Tenant login and staging ACR metadata access succeeded, but Azure CLI could not refresh its subscription context. Hold publication and review CLI subscription discovery.'
+        }
+        if ($available.Count -ne 1 -or $available[0] -ne $SubscriptionId.ToString()) {
+            throw 'Tenant login and staging ACR metadata access succeeded, but Azure CLI did not discover the expected enabled subscription. Hold publication and review CLI subscription discovery.'
+        }
+        az account set --subscription $SubscriptionId --only-show-errors --output none
     }
     $repositories = @(az acr repository list --name $RegistryName --only-show-errors --output json | ConvertFrom-Json)
     $components = @('api','worker')
@@ -93,7 +122,7 @@ try {
 
     if ($requiresStagingRegistry) {
         # Use the existing Azure CLI OIDC session. Never request an exposed token or an admin credential.
-        az acr login --name $RegistryName --only-show-errors --output none
+        az acr login --name $RegistryName --resource-group $ResourceGroup --only-show-errors --output none
     }
 
     # Upload audited image IDs under unique staging tags before reserving any release names.

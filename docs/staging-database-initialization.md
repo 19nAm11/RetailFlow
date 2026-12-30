@@ -110,6 +110,8 @@ az role assignment list --subscription $sub --all --fill-principal-name false `
     --query "[?principalId=='$principal'].{role:roleDefinitionName,scope:scope}" -o table
 ```
 
+   The publisher uses tenant-only OIDC login. `AZURE_SUBSCRIPTION_ID` identifies the registry target and is checked separately after login. If the registry metadata read succeeds but Azure CLI still cannot see the subscription, stop before publication and review the CLI discovery result. [Tenant-only login and ACR access](container-registry.md#tenant-only-login-and-acr-access)
+
 2. Apply the [registry-only solo-maintainer policy](container-registry.md#registry-only-solo-maintainer-policy) if publishing alone. In `registry-publication`, allow only `main`, remove the required-reviewer rule and set the environment variable `RETAILFLOW_REGISTRY_APPROVAL_MODE` to `solo-maintainer`. This allows one maintainer to initiate publication without a second human reviewer. Leave `staging` and `demo` review policies in place. For an independently reviewed release, leave the variable unset and use the independent-review environment settings.
 3. After the reviewed workflow is on `main` and its required checks pass, dispatch the workflow from `main`. Verify that GitHub selected the approved merge SHA. The previous local rehearsal SHA is distinct from the publication run's source SHA. The build job has no OIDC permissions. The publisher verifies the image archive and scan evidence using the build job's SHA-256 manifest output before Azure login.
 

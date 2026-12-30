@@ -25,6 +25,14 @@ gh workflow run publish-images.yml --repo 19nAm11/RetailFlow --ref main
 
 `staging`, `demo`, and the existing staging deployment workflow receive no solo exception. For the initializer use its separate [publication procedure](staging-database-initialization.md#publish-through-github-actions-after-approval).
 
+### Tenant-only login and ACR access
+
+Both manual publishers sign in with `allow-no-subscriptions: true` and omit the Azure Login `subscription-id` input. The pinned action would otherwise try to select the subscription during login. Keep `AZURE_SUBSCRIPTION_ID` configured in `registry-publication` as the explicit staging registry target for the publisher script. The publisher checks the full registry resource ID with a read-only ARM request, rejects enabled admin credentials, then refreshes CLI subscription discovery. It selects the approved subscription only if the CLI lists it as enabled. The existing ACR CLI import path still requires that context. [Pinned Azure Login CLI implementation](https://github.com/Azure/login/blob/dd104cccd42cbd608de2c6d3d0c5822097a29b4e/src/Cli/AzureCliLogin.ts)
+
+`az acr login` looks up the registry through ARM before exchanging the Entra token for a registry token. The metadata action is `Microsoft.ContainerRegistry/registries/read` at `/subscriptions/<staging-subscription-id>/resourceGroups/rg-retailflow-staging/providers/Microsoft.ContainerRegistry/registries/rfdemockmuhabte5aqa`. The existing **Container Registry Data Importer and Data Reader** assignment already includes this action and `Microsoft.ContainerRegistry/registries/importImage/action`. A new assignment is unnecessary when the two approved registry-scoped roles are effective. [Azure CLI ACR authentication implementation](https://github.com/Azure/azure-cli/blob/dev/src/azure-cli/azure/cli/command_modules/acr/_docker_utils.py) · [Built-in ACR role definition](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/containers#container-registry-data-importer-and-data-reader)
+
+An ARM metadata denial is an effective-access issue. Check the configured client, tenant, subscription and the two assignments at the registry resource. If the metadata read succeeds but the expected subscription remains absent, publication stops before Docker login or image upload. Treat that as a CLI discovery issue. Review the runner's CLI version and tenant context before retrying. Leave subscription-scoped RBAC and ACR admin access unchanged.
+
 ## How immutable publication works
 
 1. The build requires a clean checkout and archives the selected Git commit as the build context. Untracked and ignored workstation files stay outside the archive. Both candidates carry the same `org.opencontainers.image.revision` label.
