@@ -49,7 +49,7 @@ foreach ($workflow in Get-ChildItem "$root/.github/workflows" -File -Include '*.
     foreach ($line in Get-Content $workflow.FullName) {
         if ($line -notmatch '\buses\s*:') { continue }
         if ($workflow.Name -ceq 'deploy-staging.yml' -and $line -cmatch '^    uses: \./\.github/workflows/ci\.yml$') { continue }
-        if ($line -cnotmatch '^\s*(?:-\s+)?uses: (actions/(?:checkout|setup-node|setup-dotnet|upload-artifact)|Azure/login)@([a-f0-9]{40}) # v(\d+\.\d+\.\d+)\s*$') {
+        if ($line -cnotmatch '^\s*(?:-\s+)?uses: (actions/(?:checkout|setup-node|setup-dotnet|upload-artifact|download-artifact)|Azure/login)@([a-f0-9]{40}) # v(\d+\.\d+\.\d+)\s*$') {
             throw "Unreviewed action or missing full SHA and release comment in $($workflow.Name)."
         }
         $name, $sha, $version = $Matches[1], $Matches[2], $Matches[3]

@@ -95,10 +95,73 @@ jobs:
     }
 }
 
+function Assert-ManualRegistryPublication([string]$Name, [string]$Text, [hashtable]$Jobs) {
+    $databaseInit = $Name -ceq 'publish-database-init.yml'
+    $component = if ($databaseInit) { 'database-init' } else { 'backend' }
+    $mode = if ($databaseInit) { 'DatabaseInit' } else { 'ManualRegistryPublication' }
+    $when = "if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == '19nAm11/RetailFlow' && github.event.repository.fork == false"
+    $trigger = [regex]::Match($Text, '(?sm)^on:\n(.*?)\npermissions: \{\}$').Groups[1].Value
+    $expectedTrigger = if ($databaseInit) { '  workflow_dispatch:' } else { @'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional immutable release alias, for example v1.2.3
+        type: string
+        required: false
+'@ }
+    if ($trigger.TrimEnd() -cne $expectedTrigger.Replace("`r", '') -or
+        $Text -cnotmatch '(?m)^concurrency:\n  group: retailflow-acr-publication\n  cancel-in-progress: false$' -or
+        (([regex]::Matches(($Text -csplit '(?m)^jobs:\n')[-1], '(?m)^  ([\w-]+):') |
+            ForEach-Object { $_.Groups[1].Value }) -join ',') -cne 'build,publish' -or
+        [regex]::Matches($Text, '(?m)^\s+if:').Count -ne 2 -or
+        !$Jobs.build.Contains("    $when") -or !$Jobs.publish.Contains("    $when") -or
+        $Jobs.build -match '(?im)^\s*environment:|(?:id-token|AZURE_|azure/login)' -or
+        $Jobs.build -cnotmatch '(?m)^    permissions:\n      contents: read\n    outputs:' -or
+        $Jobs.publish -cnotmatch '(?m)^    needs: build$' -or
+        $Text -match '(?i)continue-on-error:|\b(?:creds|auth-type|client-secret):|\baz\s|\bdocker\s+(?:login|push)|--(?:force|expose-token)\b|ACR_ADMIN') {
+        throw "Unsafe manual publication boundary in $Name."
+    }
+    $buildSteps = @(
+        '^        run: bash scripts/scan-secrets\.sh repository$'
+        ($(if ($databaseInit) { '^\s+\./scripts/prepare-database-init\.ps1 -OutputDirectory \$context$' } else { '^        run: \./scripts/build-images\.ps1 -ForPublication$' }))
+        '^        run: bash scripts/install-trivy\.sh$'
+        ('^        run: \./scripts/scan-images\.ps1 -Trivy "\$env:RUNNER_TEMP/trivy" -' + $(if ($databaseInit) { 'DatabaseInit' } else { 'BackendOnly' }))
+        ('^\s+\$\w+ = \./scripts/registry-build-artifact\.ps1 -Export -Component ' + $component + ' ')
+        '^        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2$'
+    )
+    $publishSteps = @(
+        '^          \./scripts/test-release-environments\.ps1 @policy$'
+        '^        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8\.0\.2\n        with:\n          name: \$\{\{ needs\.build\.outputs\.artifact_name \}\}\n          path: \$\{\{ runner\.temp \}\}/registry-build$'
+        ('^        run: \./scripts/registry-build-artifact\.ps1 -Import -Component ' + $component + ' -Revision \$env:GITHUB_SHA -Directory "\$env:RUNNER_TEMP/registry-build" -ManifestDigest \$env:MANIFEST_DIGEST$')
+        '^        uses: Azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3\.1\.1\n        with:\n          client-id: \$\{\{ vars\.AZURE_CLIENT_ID \}\}\n          tenant-id: \$\{\{ vars\.AZURE_TENANT_ID \}\}\n          subscription-id: \$\{\{ vars\.AZURE_SUBSCRIPTION_ID \}\}\n          audience: api://AzureADTokenExchange$'
+        ('^\s+\$\w+ = \./scripts/publish-images\.ps1 -' + $mode + ' -RegistryName rfdemockmuhabte5aqa ')
+    )
+    foreach ($check in @(@{job=$Jobs.build; steps=$buildSteps}, @{job=$Jobs.publish; steps=$publishSteps})) {
+        $previous = -1
+        foreach ($step in $check.steps) {
+            $found = [regex]::Matches($check.job, "(?m)$step")
+            if ($found.Count -ne 1 -or $found[0].Index -le $previous) {
+                throw "Unexpected scan, transfer, OIDC or publish step order in $Name."
+            }
+            $previous = $found[0].Index
+        }
+    }
+    if ($Text -cnotmatch '(?m)^      RETAILFLOW_REGISTRY_APPROVAL_MODE: \$\{\{ vars\.RETAILFLOW_REGISTRY_APPROVAL_MODE \}\}$' -or
+        !$Jobs.publish.Contains("'solo-maintainer' { " + '$policy.SoloMaintainer = $true }') -or
+        $Jobs.publish -cnotmatch '(?m)^      MANIFEST_DIGEST: \$\{\{ needs\.build\.outputs\.manifest_digest \}\}$' -or
+        $Jobs.publish -cnotmatch '(?m)^            -ResourceGroup rg-retailflow-staging -ScanReportDirectory "\$env:RUNNER_TEMP/registry-build"(?: -ReleaseTag \$env:RELEASE_TAG)?$' -or
+        [regex]::Matches($Text, '(?m)^\s*(?:- )?uses:').Count -ne 6 -or
+        [regex]::Matches($Text, '(?m)^          ref: \$\{\{ github\.sha \}\}\s*$').Count -ne 2 -or
+        [regex]::Matches($Jobs.publish, '(?m)^        run:').Count -ne 3) {
+        throw "Unexpected scope, credential grant or artifact dependency in $Name."
+    }
+}
+
 # Require the repository's block style for grants. Test jobs cannot federate.
 function Assert-WorkflowPermissions([string]$Name, [string]$Yaml) {
     $allowed = switch -CaseSensitive ($Name) {
         'publish-images.yml' { @{ publish = 'registry-publication' } }
+        'publish-database-init.yml' { @{ publish = 'registry-publication' } }
         'deploy-staging.yml' { @{ publish = 'registry-publication'; deploy = 'staging' } }
     }
     $text = $Yaml.Replace("`r", '')
@@ -145,7 +208,9 @@ function Assert-WorkflowPermissions([string]$Name, [string]$Yaml) {
         $block = $jobs[$job]
         $environment = $allowed[$job]
         $targets = if ($Name -eq 'deploy-staging.yml' -and $job -eq 'publish') { 'registry-publication,staging' } else { $environment }
-        $policy = "run: ./scripts/test-release-environments.ps1 -Environments $targets"
+        $policy = if ($Name -cin 'publish-images.yml','publish-database-init.yml') {
+            './scripts/test-release-environments.ps1 @policy'
+        } else { "run: ./scripts/test-release-environments.ps1 -Environments $targets" }
         if (!$block.Contains($policy) -or $block.IndexOf($policy) -gt $block.IndexOf('uses: Azure/login@')) {
             throw "Missing pre-login protection check for $Name job $job"
         }
@@ -160,6 +225,7 @@ function Assert-WorkflowPermissions([string]$Name, [string]$Yaml) {
             throw "Unexpected release permission in $Name"
         }
     }
+    if ($Name -cin 'publish-images.yml','publish-database-init.yml') { Assert-ManualRegistryPublication $Name $text $jobs }
 }
 
 foreach ($workflow in Get-ChildItem "$root/.github/workflows" -File -Include '*.yml','*.yaml' -Recurse) {
@@ -181,6 +247,34 @@ foreach ($candidate in $rejected) {
     try { Assert-WorkflowPermissions 'deploy-staging.yml' $candidate }
     catch { continue }
     throw 'An unsafe staging workflow passed the permission guard.'
+}
+$databaseInit = (Get-Content "$root/.github/workflows/publish-database-init.yml" -Raw).Replace("`r", '')
+$unsafeDatabaseInit = @(
+    $databaseInit.Replace('workflow_dispatch:', "workflow_dispatch:`n  push:")
+    $databaseInit.Replace('workflow_dispatch:', 'pull_request:')
+    $databaseInit.Replace('refs/heads/main', 'refs/heads/feature')
+    $databaseInit.Replace('github.event.repository.fork == false', 'github.event.repository.fork == true')
+    $databaseInit.Replace('19nAm11/RetailFlow', 'fork/RetailFlow')
+    $databaseInit.Replace('environment: registry-publication', 'environment: staging')
+    $databaseInit.Replace('permissions: {}', 'permissions: write-all')
+    $databaseInit.Replace('contents: read', 'contents: write')
+    $databaseInit.Replace('group: retailflow-acr-publication', 'group: separate-publication')
+    $databaseInit.Replace('Azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1', 'Azure/login@v3.1.1')
+    $databaseInit.Replace('          client-id:', ('          creds: ${{ vars.ACR_ADMIN }}' + "`n          client-id:"))
+    $databaseInit.Replace('      - name: Audit the initializer image', "      - name: Audit the initializer image`n        continue-on-error: true")
+    $databaseInit.Replace('run: bash scripts/scan-secrets.sh repository', 'run: echo skipped')
+    $databaseInit.Replace('./scripts/scan-images.ps1', './scripts/publish-images.ps1')
+    $databaseInit.Replace(' -DatabaseInit -RegistryName', ' -RegistryName')
+    $databaseInit.Replace(' -RegistryName rfdemockmuhabte5aqa', ' -RegistryName otherregistry')
+    $databaseInit.Replace('    outputs:', "      id-token: write`n    outputs:")
+    $databaseInit.Replace('-ManifestDigest $env:MANIFEST_DIGEST', '')
+    $databaseInit.Replace('          name: ${{ needs.build.outputs.artifact_name }}', "          name: unreviewed`n          run-id: 1")
+    ($databaseInit -replace '(?m)^          \$publication \| ConvertTo-Json', "          az acr credential show --name rfdemockmuhabte5aqa`n          `$publication | ConvertTo-Json")
+)
+foreach ($candidate in $unsafeDatabaseInit) {
+    try { Assert-WorkflowPermissions 'publish-database-init.yml' $candidate }
+    catch { continue }
+    throw 'An unsafe database initializer publication workflow passed the policy guard.'
 }
 $ci = Get-Content "$root/.github/workflows/ci.yml" -Raw
 $oidc = Get-Content "$root/.github/workflows/verify-azure-oidc.yml" -Raw

@@ -108,6 +108,12 @@ if ($credential.Count -ne 1 -or $credential[0].condition -cne "[variables('feder
     throw 'GitHub environment, immutable repository identity or target drifted.'
 }
 $assignments = @($federation.resources | Where-Object type -like '*/roleAssignments')
+$registryGrant = @($assignments | Where-Object { $_.scope -match '/registries' })
+if ($registryGrant.Count -ne 1 -or $registryGrant[0].scope -notmatch "Microsoft.ContainerRegistry/registries'.+variables\('registryName'\)" -or
+    ($v.publisherRoleIds -join ',') -cne '8311e382-0749-4cb8-b61a-304f252e45ec,577a9874-89fd-4f24-9dbd-b5034d0ad23a' -or
+    $registryGrant[0].properties.roleDefinitionId -notmatch "subscriptionResourceId\('Microsoft.Authorization/roleDefinitions'.+publisherRoleIds") {
+    throw 'Publisher can receive only the reviewed registry-scoped upload and import roles.'
+}
 $scopes = @{ registries='publishesImages'; containerApps='deploysApps'; jobs='deploysStaging'; managedEnvironments='deploysStaging' }
 if ($assignments.Count -ne $scopes.Count) { throw 'Unexpected release grants.' }
 foreach ($scope in $scopes.Keys) {

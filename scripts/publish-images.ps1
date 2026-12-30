@@ -7,11 +7,21 @@ param(
     [AllowEmptyString()][ValidateLength(0,80)]
     [ValidatePattern('^$|^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$')]
     [string]$ReleaseTag = '',
-    [switch]$StagingRelease
+    [switch]$StagingRelease,
+    [switch]$DatabaseInit,
+    [switch]$ManualRegistryPublication
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+$requiresStagingRegistry = $DatabaseInit -or $ManualRegistryPublication
+if ($DatabaseInit -and ($StagingRelease -or $ReleaseTag)) {
+    throw 'Database initialization publication requires the staging registry and a commit SHA tag only.'
+}
+if ($requiresStagingRegistry -and ($StagingRelease -or
+    $RegistryName -cne 'rfdemockmuhabte5aqa' -or $ResourceGroup -cne 'rg-retailflow-staging')) {
+    throw 'Manual publication requires the staging registry.'
+}
 $reports = (Resolve-Path -LiteralPath $ScanReportDirectory).Path
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -36,11 +46,17 @@ try {
     if ($ReleaseTag) { $tags += $ReleaseTag }
 
     $registry = az acr show --name $RegistryName --resource-group $ResourceGroup `
-        --query '{id:id,loginServer:loginServer}' --only-show-errors --output json | ConvertFrom-Json
+        --query '{id:id,loginServer:loginServer,adminUserEnabled:adminUserEnabled}' --only-show-errors --output json | ConvertFrom-Json
     if (!$registry.id -or $registry.loginServer -cnotmatch '^[a-z0-9.-]+$') { throw 'Could not resolve the target registry.' }
+    if ($requiresStagingRegistry -and ($registry.loginServer -cne 'rfdemockmuhabte5aqa.azurecr.io' -or
+        $registry.id -notmatch '^/subscriptions/[0-9a-f-]{36}/resourceGroups/rg-retailflow-staging/providers/Microsoft\.ContainerRegistry/registries/rfdemockmuhabte5aqa$' -or
+        $registry.adminUserEnabled -isnot [bool] -or $registry.adminUserEnabled)) {
+        throw 'Manual publication requires the approved staging ACR with admin authentication disabled.'
+    }
     $repositories = @(az acr repository list --name $RegistryName --only-show-errors --output json | ConvertFrom-Json)
     $components = @('api','worker')
     if ($StagingRelease) { $components += 'migration','staging-smoke' }
+    if ($DatabaseInit) { $components = @('db-init') }
     $candidates = foreach ($name in $components) {
         $repository = "retailflow-$name"
         $image = "${repository}:candidate"
@@ -60,10 +76,27 @@ try {
                 if ($tag -cin $existing) { throw "Publication refused because ${repository}:$tag already exists." }
             }
         }
-        [pscustomobject]@{ repository = $repository; imageId = $metadata.Id; digest = $null }
+        $candidate = [pscustomobject]@{ repository = $repository; imageId = $metadata.Id; digest = $null }
+        if ($DatabaseInit) {
+            $scanTime = [DateTimeOffset]::MinValue
+            if ($metadata.Config.User -cne '70:70' -or $scan.total -isnot [long] -or $scan.total -lt 0 -or
+                ![DateTimeOffset]::TryParse([string]$scan.scannedUtc, [ref]$scanTime)) {
+                throw 'Missing initializer scan evidence or incorrect runtime user.'
+            }
+            $candidate | Add-Member -NotePropertyName scanEvidence -NotePropertyValue ([ordered]@{
+                imageId = $metadata.Id; scannedUtc = $scanTime.UtcDateTime.ToString('o')
+                total = $scan.total; highCritical = 0; secretMatches = 0
+            })
+        }
+        $candidate
     }
 
-    # Upload both audited image IDs under unique staging tags before reserving any release names.
+    if ($requiresStagingRegistry) {
+        # Use the existing Azure CLI OIDC session. Never request an exposed token or an admin credential.
+        az acr login --name $RegistryName --only-show-errors --output none
+    }
+
+    # Upload audited image IDs under unique staging tags before reserving any release names.
     $stagingTag = "stage-$($revision.Substring(0,12))-$([Guid]::NewGuid().ToString('N'))"
     foreach ($candidate in $candidates) {
         $repository = $candidate.repository
@@ -94,13 +127,15 @@ try {
         }
         $manifest = Set-RegistryLock -ImageRef "$repository@$digest"
         if ($manifest.digest -cne $digest) { throw "Digest lock verification failed for $repository." }
-        [ordered]@{
+        $publishedImage = [ordered]@{
             repository = $repository
             tags = $tags
             digest = $digest
             reference = "$($registry.loginServer)/$repository@$digest"
             stagingTag = $stagingTag
         }
+        if ($DatabaseInit) { $publishedImage.scanEvidence = $candidate.scanEvidence }
+        $publishedImage
     }
 
     [ordered]@{ revision = $revision; registry = $registry.loginServer; images = @($images) } | ConvertTo-Json -Depth 5

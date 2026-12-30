@@ -93,35 +93,57 @@ if (!$inventory.Count -or $high -or $secretMatches) { throw 'The initialization 
 "High/Critical=$high Secret matches=$secretMatches"
 ```
 
-### Publish the reviewed image after approval
+### Publish through GitHub Actions after approval
 
-The scan keeps match text out of the terminal and retained evidence. The separate publisher uses Entra authentication under its approved registry scope. Follow the [registry release policy](container-registry.md). Upload to a unique temporary tag and promote the audited digest with ACR import's default no-overwrite mode.
+Use [Publish staging database initializer to ACR](../.github/workflows/publish-database-init.yml). It shares the `retailflow-acr-publication` concurrency group with the API and Worker publishers. The job rescans the checked-out commit and rebuilds and scans the image. Keep the local image as rehearsal evidence. The workflow publishes only `retailflow-db-init` to `rfdemockmuhabte5aqa.azurecr.io` under the run's full commit SHA. It verifies the pushed digest, promotes with ACR's no-overwrite import, and verifies write and delete locks on the release tag and manifest. The receipt distinguishes the audited local image ID from the registry digest. [Registry policy](container-registry.md) · [ACR import](https://learn.microsoft.com/en-us/cli/azure/acr#az-acr-import)
+
+1. Verify the reported existing `rf-github-registry-publication` identity in West US 2 using the operator's Azure read access. Confirm client ID `207c1e28-5214-4a10-850d-9cd97bf0f855`, the immutable RetailFlow subject for the `registry-publication` environment, and only the staging ACR-scoped `AcrPush` and `Container Registry Data Importer and Data Reader` assignments. Configure the environment variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` from the reviewed identity metadata. No new identity or role grants are needed.
 
 ```powershell
-az acr login -n $registry --subscription $sub
-$repos = az acr repository list -n $registry --subscription $sub -o json | ConvertFrom-Json
-if ($repos -ccontains 'retailflow-db-init') {
-    $tags = az acr repository show-tags -n $registry --subscription $sub --repository retailflow-db-init -o json | ConvertFrom-Json
-    if ($tags -ccontains $tag) { throw 'Initialization release tag already exists.' }
+$identityGroup = Read-Host 'Existing registry publisher identity resource group'
+az identity show --subscription $sub -g $identityGroup -n rf-github-registry-publication `
+    --query '{location:location,clientId:clientId,principalId:principalId,tenantId:tenantId}' -o json
+az identity federated-credential list --subscription $sub -g $identityGroup `
+    --identity-name rf-github-registry-publication --query '[].{issuer:issuer,subject:subject,audiences:audiences}' -o json
+$principal = az identity show --subscription $sub -g $identityGroup -n rf-github-registry-publication --query principalId -o tsv
+az role assignment list --subscription $sub --all --fill-principal-name false `
+    --query "[?principalId=='$principal'].{role:roleDefinitionName,scope:scope}" -o table
+```
+
+2. Apply the [registry-only solo-maintainer policy](container-registry.md#registry-only-solo-maintainer-policy) if publishing alone. In `registry-publication`, allow only `main`, remove the required-reviewer rule and set the environment variable `RETAILFLOW_REGISTRY_APPROVAL_MODE` to `solo-maintainer`. This allows one maintainer to initiate publication without a second human reviewer. Leave `staging` and `demo` review policies in place. For an independently reviewed release, leave the variable unset and use the independent-review environment settings.
+3. After the reviewed workflow is on `main` and its required checks pass, dispatch the workflow from `main`. Verify that GitHub selected the approved merge SHA. The previous local rehearsal SHA is distinct from the publication run's source SHA. The build job has no OIDC permissions. The publisher verifies the image archive and scan evidence using the build job's SHA-256 manifest output before Azure login.
+
+```powershell
+$env:RETAILFLOW_REGISTRY_APPROVAL_MODE = gh variable get RETAILFLOW_REGISTRY_APPROVAL_MODE --repo 19nAm11/RetailFlow --env registry-publication
+./scripts/test-release-environments.ps1 -Authenticated -Environments registry-publication -SoloMaintainer
+gh workflow run publish-database-init.yml --repo 19nAm11/RetailFlow --ref main
+gh run list --repo 19nAm11/RetailFlow --workflow publish-database-init.yml --branch main --event workflow_dispatch --limit 5
+```
+
+For independent review, omit the variable lookup and `-SoloMaintainer` switch, then approve the job only for the reviewed SHA.
+
+4. After success, download the artifact for the approved run. Check the receipt's source SHA, image reference, digest and sanitized scan evidence. The artifact also contains the scanner version, detailed sanitized scan summary and SHA-256 build input manifest. Use the receipt's digest for the later Job preview.
+
+```powershell
+$runId = Read-Host 'Approved initializer publication run ID'
+$expectedSha = Read-Host 'Approved main commit SHA'
+$artifact = "TestResults/database-init/publication-$runId"
+gh run view $runId --repo 19nAm11/RetailFlow --json headSha,headBranch,event,status,conclusion,url
+gh run download $runId --repo 19nAm11/RetailFlow --name "database-init-publication-$expectedSha" --dir $artifact
+$receipt = Get-ChildItem -LiteralPath $artifact -Recurse -Filter database-init-publication.json |
+    Get-Content -Raw | ConvertFrom-Json
+$published = $receipt.images[0]
+if ($receipt.revision -cne $expectedSha -or $receipt.images.Count -ne 1 -or
+    $published.digest -cnotmatch '^sha256:[0-9a-f]{64}$' -or
+    $published.reference -cne "$registry.azurecr.io/retailflow-db-init@$($published.digest)" -or
+    $published.scanEvidence.highCritical -ne 0 -or $published.scanEvidence.secretMatches -ne 0) {
+    throw 'Unexpected publication evidence.'
 }
-$uploadTag = "stage-$($tag.Substring(0,12))-$([guid]::NewGuid().ToString('N'))"
-$upload = "$registry.azurecr.io/retailflow-db-init:$uploadTag"
-docker tag $image $upload
-$push = docker push $upload
-$matchesFound = [regex]::Matches(($push -join "`n"), '(?m)\bdigest: (sha256:[a-f0-9]{64})\s+size:')
-if ($matchesFound.Count -ne 1) { throw 'No unique manifest digest in push receipt.' }
-$digest = az acr repository show -n $registry --subscription $sub --image "retailflow-db-init:$uploadTag" --query digest -o tsv
-if ($digest -cne $matchesFound[0].Groups[1].Value) { throw 'Registry digest mismatch.' }
-$registryId = az acr show @target -n $registry --query id -o tsv
-az acr import @target -n $registry --registry $registryId --source "retailflow-db-init@$digest" --image "retailflow-db-init:$tag"
-foreach ($ref in "retailflow-db-init:$tag", "retailflow-db-init@$digest") {
-    az acr repository update -n $registry --subscription $sub --image $ref --write-enabled false --delete-enabled false -o none
-    $state = az acr repository show -n $registry --subscription $sub --image $ref -o json | ConvertFrom-Json
-    if ($state.digest -cne $digest -or $state.changeableAttributes.writeEnabled -ne $false -or
-        $state.changeableAttributes.deleteEnabled -ne $false) { throw 'Digest lock verification failed.' }
-}
+$digest = $published.digest
 $digest
 ```
+
+If a run fails after upload, review registry tags and digest locks before retrying. Preserve any existing release tag. Use the reviewed staged digest and no-overwrite promotion for recovery, or publish a new approved commit.
 
 ## 4. Preview and provision temporary access
 

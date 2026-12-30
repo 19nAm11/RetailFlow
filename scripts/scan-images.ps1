@@ -1,21 +1,24 @@
 #requires -Version 7.3
-param([string]$Trivy = 'trivy', [switch]$BackendOnly, [switch]$StagingRelease, [string]$ReportDirectory,
+param([string]$Trivy = 'trivy', [switch]$BackendOnly, [switch]$StagingRelease, [switch]$DatabaseInit, [string]$ReportDirectory,
     [ValidatePattern('^[a-z0-9][a-z0-9_.-]{0,127}$')][string]$LocalTag = 'candidate')
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . "$PSScriptRoot/compose-images.ps1"
 . "$PSScriptRoot/image-policy.ps1"
 $root = Split-Path -Parent $PSScriptRoot
+if ($DatabaseInit -and ($BackendOnly -or $StagingRelease)) { throw 'Select only the database initialization image.' }
 if (!$ReportDirectory) { $ReportDirectory = "$root/TestResults/image-scans/$([guid]::NewGuid().ToString('N'))" }
 $directory = (New-Item -ItemType Directory -Path $ReportDirectory).FullName
 Write-Host "Image reports in $directory"
-$runtimes = @('api','worker')
-if ($StagingRelease) { $runtimes += 'migration','staging-smoke' }
-if (!$BackendOnly) { $runtimes += 'frontend' }
+$runtimes = if ($DatabaseInit) { @('db-init') } else {
+    @('api','worker')
+    if ($StagingRelease) { 'migration'; 'staging-smoke' }
+    if (!$BackendOnly) { 'frontend' }
+}
 $targets = foreach ($name in $runtimes) {
     @{ name = $name; kind = 'runtime'; image = "retailflow-${name}:$LocalTag" }
 }
-if (!$BackendOnly) {
+if (!$BackendOnly -and !$DatabaseInit) {
     foreach ($folder in 'deploy','frontend') {
         $base = (Get-Content "$root/$folder/Dockerfile" | Where-Object { $_ -match '^FROM ' } | Select-Object -First 1).Split(' ')[1]
         $targets += @{ name = "$folder-base"; kind = 'base'; image = $base }
