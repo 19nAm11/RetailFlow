@@ -1,17 +1,42 @@
 # Helpers for the manual tenant-only publishers. No Azure CLI registry or subscription commands.
 
-function Get-TenantAccessToken([guid]$Tenant, [string]$Resource) {
+function Get-TenantAccessToken([guid]$Tenant, [guid]$ClientId, [string]$Resource) {
     try {
         $reply = az account get-access-token --tenant $Tenant --resource $Resource `
             --query '{token:accessToken,tenant:tenant}' --only-show-errors --output json 2>$null | ConvertFrom-Json
-        if ([guid]$reply.tenant -ne $Tenant -or [string]::IsNullOrWhiteSpace($reply.token)) {
-            throw 'Unexpected token response.'
-        }
-        ConvertTo-SecureString $reply.token -AsPlainText
     } catch {
         throw "Could not obtain a token for $Resource from the expected tenant."
+    }
+    try {
+        # Check credentials returned by Azure CLI before sending them. ARM and ACR still validate the tokens.
+        try {
+            $parts = ([string]$reply.token).Split('.')
+            if ($parts.Count -ne 3 -or $parts[1] -cnotmatch '^[A-Za-z0-9_-]+$') { throw 'Invalid token format.' }
+            $payload = $parts[1].Replace('-', '+').Replace('_', '/')
+            $paddedLength = [int][Math]::Ceiling($payload.Length / 4.0) * 4
+            $claims = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload.PadRight($paddedLength, '='))) |
+                ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            throw "Could not read credential claims for $Resource."
+        }
+        if ($claims.aud -isnot [string] -or $claims.aud -cne $Resource) {
+            throw "Unexpected token audience. Expected $Resource."
+        }
+        if ($reply.tenant -ne $Tenant.ToString() -or $claims.tid -ne $Tenant.ToString()) {
+            throw "The token for $Resource did not match the expected tenant."
+        }
+        $claimClient = if ($claims.azp) { $claims.azp } else { $claims.appid }
+        $issuedTo = [guid]::Empty
+        if (![guid]::TryParse($claimClient, [ref]$issuedTo) -or $issuedTo -ne $ClientId) {
+            throw "Token client $issuedTo does not match the staging publisher $ClientId. Check registry-publication/AZURE_CLIENT_ID."
+        }
+        $principal = [guid]::Empty
+        if (![guid]::TryParse($claims.oid, [ref]$principal) -or $principal -eq [guid]::Empty) {
+            throw "The token for $Resource did not identify the publisher service principal."
+        }
+        [pscustomobject]@{ token = ConvertTo-SecureString $reply.token -AsPlainText; principalId = $principal }
     } finally {
-        $reply = $null
+        $reply = $parts = $payload = $claims = $null
     }
 }
 
@@ -35,15 +60,45 @@ function Read-AcrJson($Response, [string]$Operation) {
     catch { throw "$Operation returned invalid JSON." }
 }
 
+function Get-ArmRegistryReadDiagnostic($Response, [string]$ResourceId, [guid]$Tenant, [guid]$ClientId, [guid]$PrincipalId) {
+    # ARM messages and headers can include arbitrary values. Report only recognized codes and GUID request IDs.
+    $code = 'unrecognized'
+    $knownCodes = @('AuthorizationFailed','DenyAssignmentAuthorizationFailed','LinkedAuthorizationFailed',
+        'InvalidAuthenticationToken','InvalidAuthenticationTokenAudience','InvalidAuthenticationTokenTenant',
+        'MissingSubscription','SubscriptionNotFound','ResourceNotFound','ResourceGroupNotFound','InvalidApiVersionParameter')
+    try {
+        $errorBody = $Response.Content | ConvertFrom-Json -Depth 16 -ErrorAction Stop
+        if ($errorBody.error.code -is [string] -and $errorBody.error.code -cin $knownCodes) { $code = $errorBody.error.code }
+    } catch {
+        # Preserve the HTTP status and trusted request context for empty, oversized-depth or non-JSON errors.
+    }
+    $diagnostic = "Read exact staging registry metadata failed (HTTP $($Response.StatusCode)). ARM error code: $code. " +
+        "Required action: Microsoft.ContainerRegistry/registries/read. Scope: $ResourceId. " +
+        "Token tenant: $Tenant. Token client: $ClientId. Token principal: $PrincipalId."
+    if ($Response.Headers) {
+        foreach ($header in 'x-ms-request-id','x-ms-correlation-request-id') {
+            $requestId = [guid]::Empty
+            if ([guid]::TryParse([string](@($Response.Headers[$header])[0]), [ref]$requestId)) {
+                $diagnostic += " ${header}: $requestId."
+            }
+        }
+    }
+    $diagnostic
+}
+
 function New-TenantRegistry([guid]$Subscription, [guid]$Tenant, [string]$Group, [string]$Name) {
     $id = "/subscriptions/$Subscription/resourceGroups/$Group/providers/Microsoft.ContainerRegistry/registries/$Name"
     $arm = 'https://management.azure.com'
     $api = '2025-11-01'
-    $armToken = Get-TenantAccessToken $Tenant "$arm/"
+    $publisherClientId = [guid]'207c1e28-5214-4a10-850d-9cd97bf0f855'
+    $armCredential = Get-TenantAccessToken $Tenant $publisherClientId "$arm/"
     $entra = $null
     $form = @{}
     try {
-        $response = Invoke-AcrHttp -Method GET -Uri "$arm${id}?api-version=$api" -Token $armToken
+        $response = Invoke-AcrHttp -Method GET -Uri "$arm${id}?api-version=$api" -Token $armCredential.token
+        if ($response.StatusCode -ne 200) {
+            throw (Get-ArmRegistryReadDiagnostic $response $id $Tenant $publisherClientId $armCredential.principalId)
+        }
         $registry = Read-AcrJson $response 'Read exact staging registry metadata'
         $server = "$Name.azurecr.io"
         if ($registry.id -ne $id -or $registry.name -cne $Name -or
@@ -51,23 +106,24 @@ function New-TenantRegistry([guid]$Subscription, [guid]$Tenant, [string]$Group, 
             $registry.properties.adminUserEnabled -or $registry.properties.roleAssignmentMode -cne 'LegacyRegistryPermissions') {
             throw 'Expected the exact staging registry with admin authentication disabled and classic registry RBAC.'
         }
-        $entra = Get-TenantAccessToken $Tenant 'https://containerregistry.azure.net'
+        $entra = Get-TenantAccessToken $Tenant $publisherClientId 'https://containerregistry.azure.net'
+        if ($entra.principalId -ne $armCredential.principalId) { throw 'ARM and ACR tokens identify different service principals.' }
         $form = @{grant_type='access_token'; service=$server; tenant=$Tenant.ToString()}
-        $form.access_token = ConvertFrom-SecureString $entra -AsPlainText
+        $form.access_token = ConvertFrom-SecureString $entra.token -AsPlainText
         $response = Invoke-AcrHttp -Method POST -Uri "https://$server/oauth2/exchange" -Form $form
         $token = Read-AcrJson $response 'Exchange Entra token for ACR refresh token'
         if ([string]::IsNullOrWhiteSpace($token.refresh_token)) { throw 'ACR did not issue a refresh token.' }
         [pscustomobject]@{
-            id=$id; loginServer=$server; armToken=$armToken; armUrl="$arm$id"; api=$api
+            id=$id; loginServer=$server; armToken=$armCredential.token; armUrl="$arm$id"; api=$api
             subscription=$Subscription; resourceGroup=$Group
             refreshToken=(ConvertTo-SecureString $token.refresh_token -AsPlainText)
         }
     } catch {
-        $armToken.Dispose()
+        $armCredential.token.Dispose()
         throw
     } finally {
         $form.Clear()
-        if ($entra) { $entra.Dispose() }
+        if ($entra) { $entra.token.Dispose() }
         $token = $null
         $response = $null
     }
