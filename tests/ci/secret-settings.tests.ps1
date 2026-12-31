@@ -124,6 +124,7 @@ function Assert-ManualRegistryPublication([string]$Name, [string]$Text, [hashtab
     $buildSteps = @(
         '^        run: bash scripts/scan-secrets\.sh repository$'
         ($(if ($databaseInit) { '^\s+\./scripts/prepare-database-init\.ps1 -OutputDirectory \$context$' } else { '^        run: \./scripts/build-images\.ps1 -ForPublication$' }))
+        ($(if ($databaseInit) { '^        run: \./tests/ci/database-init-image\.tests\.ps1$' }))
         '^        run: bash scripts/install-trivy\.sh$'
         ('^        run: \./scripts/scan-images\.ps1 -Trivy "\$env:RUNNER_TEMP/trivy" -' + $(if ($databaseInit) { 'DatabaseInit' } else { 'BackendOnly' }))
         ('^\s+\$\w+ = \./scripts/registry-build-artifact\.ps1 -Export -Component ' + $component + ' ')
@@ -266,6 +267,7 @@ $unsafeDatabaseInit = @(
     $databaseInit.Replace('          client-id:', ('          creds: ${{ vars.ACR_ADMIN }}' + "`n          client-id:"))
     $databaseInit.Replace('      - name: Audit the initializer image', "      - name: Audit the initializer image`n        continue-on-error: true")
     $databaseInit.Replace('run: bash scripts/scan-secrets.sh repository', 'run: echo skipped')
+    $databaseInit.Replace('run: ./tests/ci/database-init-image.tests.ps1', 'run: echo skipped')
     $databaseInit.Replace('./scripts/scan-images.ps1', './scripts/publish-images.ps1')
     $databaseInit.Replace(' -DatabaseInit -RegistryName', ' -RegistryName')
     $databaseInit.Replace(' -RegistryName rfdemockmuhabte5aqa', ' -RegistryName otherregistry')
