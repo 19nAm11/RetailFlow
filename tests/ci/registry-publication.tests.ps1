@@ -2,8 +2,10 @@
 # Exercise the actual publisher with in-memory Docker, Git and ACR responses.
 $ErrorActionPreference = 'Stop'
 $revision = 'a' * 40
-$registry = 'rfregistry.azurecr.io'
+$registryHost = 'rfregistry.azurecr.io'
 $registryId = '/subscriptions/example/resourceGroups/registry-test/providers/Microsoft.ContainerRegistry/registries/rfregistry'
+$expectedTenant = [guid]'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+$canaries = @{ arm = 'fixture-sensitive-arm'; entra = 'fixture-sensitive-entra'; refresh = 'fixture-sensitive-refresh'; metadata = 'fixture-sensitive-metadata' }
 $imageIds = @{
     'retailflow-api' = 'sha256:' + ('b' * 64)
     'retailflow-worker' = 'sha256:' + ('c' * 64)
@@ -33,27 +35,41 @@ function git {
 }
 
 function docker {
-    if ($args[0] -eq 'image' -and $args[1] -eq 'inspect') {
-        $repo = ($args[-1] -split ':')[0]
-        @{ Id = $imageIds[$repo]; Os = 'linux'; Architecture = 'amd64'; Config = @{
-            User = if ($fixture.rootUser) { '0:0' } else { '70:70' }
-            Labels = @{ 'org.opencontainers.image.revision' = $revision }
-        } } | ConvertTo-Json -Compress
-        return
+    end {
+        if ($args[0] -eq 'login') {
+            if (($args -join ' ') -cne "login --username 00000000-0000-0000-0000-000000000000 --password-stdin $registryHost" -or
+                (@($input) -join '') -cne $canaries.refresh -or !(Test-Path -LiteralPath (Join-Path $env:DOCKER_CONFIG 'config.json'))) {
+                throw 'Expected refresh token via stdin and an isolated Docker configuration.'
+            }
+            $fixture.calls.Add('docker login stdin')
+            $fixture.dockerConfig = $env:DOCKER_CONFIG
+            if ($fixture.deniedLogin) { throw $canaries.refresh }
+            $canaries.refresh
+            return
+        }
+        if ($args[0] -eq 'image' -and $args[1] -eq 'inspect') {
+            $repo = ($args[-1] -split ':')[0]
+            @{ Id = $imageIds[$repo]; Os = 'linux'; Architecture = 'amd64'; Config = @{
+                User = if ($fixture.rootUser) { '0:0' } else { '70:70' }
+                Labels = @{ 'org.opencontainers.image.revision' = $revision }
+            } } | ConvertTo-Json -Compress
+            return
+        }
+        $fixture.calls.Add(($args -join ' '))
+        $tagRef = ($args[-1] -split '/', 2)[1]
+        $repo = ($tagRef -split ':')[0]
+        if ($tagRef -notmatch ':stage-[a-f0-9-]+$') { throw 'Only staging refs may be pushed using Docker.' }
+        if ($args[0] -eq 'tag' -and $args[1] -eq $imageIds[$repo]) { return }
+        if ($args[0] -eq 'push') {
+            $remoteDigest = if ($fixture.digestMismatch) { 'sha256:' + ('f' * 64) } else { $digests[$repo] }
+            $fixture.tags[$tagRef] = @{ digest = $remoteDigest; changeableAttributes = @{ writeEnabled = $true; deleteEnabled = $true } }
+            $fixture.manifests["$repo@$($digests[$repo])"] = @{ digest = $digests[$repo]; changeableAttributes = @{ writeEnabled = $true; deleteEnabled = $true } }
+            "digest: $($digests[$repo]) size: 123"
+            if ($options.DatabaseInit -or $options.ManualRegistryPublication) { $canaries.refresh }
+            return
+        }
+        throw 'Unexpected Docker mutation.'
     }
-    $fixture.calls.Add(($args -join ' '))
-    $tagRef = ($args[-1] -split '/', 2)[1]
-    $repo = ($tagRef -split ':')[0]
-    if ($tagRef -notmatch ':stage-[a-f0-9-]+$') { throw 'Only staging refs may be pushed using Docker.' }
-    if ($args[0] -eq 'tag' -and $args[1] -eq $imageIds[$repo]) { return }
-    if ($args[0] -eq 'push') {
-        $remoteDigest = if ($fixture.digestMismatch) { 'sha256:' + ('f' * 64) } else { $digests[$repo] }
-        $fixture.tags[$tagRef] = @{ digest = $remoteDigest; changeableAttributes = @{ writeEnabled = $true; deleteEnabled = $true } }
-        $fixture.manifests["$repo@$($digests[$repo])"] = @{ digest = $digests[$repo]; changeableAttributes = @{ writeEnabled = $true; deleteEnabled = $true } }
-        "digest: $($digests[$repo]) size: 123"
-        return
-    }
-    throw 'Unexpected Docker mutation.'
 }
 
 function az {
@@ -62,39 +78,20 @@ function az {
         if ($args[$index] -like '--*') { $values[$args[$index]] = $args[$index + 1] }
     }
     $imageRef = $values['--image']
-    if ($args[0] -eq 'rest') {
-        if ($values['--method'] -cne 'get' -or
-            $values['--uri'] -cne "https://management.azure.com${registryId}?api-version=2025-11-01" -or $values['--subscription']) {
-            throw 'Expected a tenant-context ARM GET on the exact staging registry.'
+    if ($options.DatabaseInit -or $options.ManualRegistryPublication) {
+        $resource = $values['--resource']
+        if ($args[0] -cne 'account' -or $args[1] -cne 'get-access-token' -or $values['--tenant'] -ne $expectedTenant -or
+            '--subscription' -cin $args -or $resource -cnotin 'https://management.azure.com/','https://containerregistry.azure.net') {
+            throw 'Tenant-only publication may use Azure CLI only to acquire tenant tokens.'
         }
-        if ($fixture.deniedMetadata) { throw 'Simulated ARM 403.' }
-        $fixture.metadataRead = $true
-        @{ id = $registryId; loginServer = $registry; adminUserEnabled = [bool]$fixture.adminEnabled } | ConvertTo-Json -Compress
+        if ($resource -eq 'https://containerregistry.azure.net' -and !$fixture.metadataRead) { throw 'Registry must be verified first.' }
+        $returnedTenant = if ($fixture.wrongTenant) { [guid]::Empty } else { $expectedTenant }
+        $tokenValue = if ($resource -eq 'https://management.azure.com/') { $canaries.arm } else { $canaries.entra }
+        @{ token = $tokenValue; tenant = $returnedTenant } | ConvertTo-Json -Compress
         return
-    }
-    if ($args[0] -eq 'account') {
-        if (!$fixture.metadataRead) { throw 'Subscription discovery ran before the registry read.' }
-        if ($args[1] -eq 'list' -and '--refresh' -cin $args) {
-            if ($fixture.failedRefresh) { throw 'Simulated subscription discovery error.' }
-            if (!$fixture.noSubscription) { $options.SubscriptionId.ToString() }
-            return
-        }
-        if ($args[1] -eq 'set' -and $values['--subscription'] -eq $options.SubscriptionId -and !$fixture.noSubscription) {
-            $fixture.subscriptionSet = $true
-            return
-        }
-        throw 'Unexpected subscription selection.'
     }
     if ($args[1] -eq 'show') {
-        @{ id = $registryId; loginServer = $registry; adminUserEnabled = [bool]$fixture.adminEnabled } | ConvertTo-Json -Compress
-        return
-    }
-    if ($args[1] -eq 'login') {
-        if (!$fixture.subscriptionSet -or ($args -join ' ') -cne
-            'acr login --name rfdemockmuhabte5aqa --resource-group rg-retailflow-staging --only-show-errors --output none') {
-            throw 'Expected Azure CLI session authentication without exposed token or credentials.'
-        }
-        $fixture.calls.Add('acr login')
+        @{ id = $registryId; loginServer = $registryHost; adminUserEnabled = [bool]$fixture.adminEnabled } | ConvertTo-Json -Compress
         return
     }
     if ($args[1] -eq 'import') {
@@ -133,9 +130,123 @@ function az {
     }
 }
 
+function New-HttpResponse([int]$Status, $Data, [hashtable]$Headers = @{}) {
+    @{ StatusCode = $Status; Content = ($Data | ConvertTo-Json -Depth 6 -Compress); Headers = $Headers }
+}
+
+function Invoke-WebRequest {
+    param([uri]$Uri, $Method, $MaximumRedirection, [switch]$SkipHttpErrorCheck, $TimeoutSec,
+        $ErrorAction, $Verbose, $Debug, $Authentication, [securestring]$Token, $Body, $ContentType)
+    if (!$SkipHttpErrorCheck -or $MaximumRedirection -ne 0 -or $Verbose -or $Debug -or $Uri.Scheme -cne 'https') {
+        throw 'Unsafe publication HTTP request.'
+    }
+    $bearer = if ($Token -and $Authentication -ceq 'Bearer') { ConvertFrom-SecureString $Token -AsPlainText }
+    $armRegistry = "https://management.azure.com$registryId"
+    if ($Method -eq 'GET' -and $Uri.AbsoluteUri -ceq "${armRegistry}?api-version=2025-11-01" -and $bearer -ceq $canaries.arm) {
+        if ($fixture.deniedMetadata) { return (New-HttpResponse 403 $canaries.arm) }
+        $fixture.metadataRead = $true
+        return (New-HttpResponse 200 @{
+            id = if ($fixture.wrongRegistry) { "$registryId-other" } else { $registryId }
+            name = if ($fixture.wrongName) { 'wrongregistry' } else { 'rfdemockmuhabte5aqa' }
+            properties = @{
+                loginServer = if ($fixture.wrongServer) { 'unreviewed.azurecr.io' } else { $registryHost }
+                adminUserEnabled = [bool]$fixture.adminEnabled
+                roleAssignmentMode = 'LegacyRegistryPermissions'
+            }
+        })
+    }
+    if ($Method -eq 'POST' -and $Uri.Host -ceq $registryHost -and $ContentType -ceq 'application/x-www-form-urlencoded' -and !$Token) {
+        if ($Uri.PathAndQuery -ceq '/oauth2/exchange' -and $Body.Count -eq 4 -and $Body.grant_type -ceq 'access_token' -and
+            $Body.service -ceq $registryHost -and $Body.tenant -ceq $expectedTenant.ToString() -and $Body.access_token -ceq $canaries.entra) {
+            if ($fixture.deniedExchange) { return (New-HttpResponse 401 $canaries.entra) }
+            return (New-HttpResponse 200 @{ refresh_token = $canaries.refresh })
+        }
+        if ($Uri.PathAndQuery -ceq '/oauth2/token' -and $Body.Count -eq 4 -and $Body.grant_type -ceq 'refresh_token' -and
+            $Body.service -ceq $registryHost -and $Body.refresh_token -ceq $canaries.refresh -and
+            $Body.scope -cmatch '^repository:retailflow-(api|worker|db-init):metadata_read,metadata_write$') {
+            $fixture.scopedRepository = ($Body.scope -split ':')[1]
+            return (New-HttpResponse 200 @{ access_token = "$($canaries.metadata)/$($fixture.scopedRepository)" })
+        }
+    }
+    if ($Method -eq 'POST' -and $Uri.AbsoluteUri -ceq "$armRegistry/importImage?api-version=2025-11-01" -and
+        $ContentType -ceq 'application/json' -and $bearer -ceq $canaries.arm) {
+        $import = $Body | ConvertFrom-Json
+        $target = $import.targetTags[0]
+        $repo = ($target -split ':')[0]
+        if ($import.mode -cne 'NoForce' -or $import.source.resourceId -cne $registryId -or $import.targetTags.Count -ne 1 -or
+            $import.source.sourceImage -cne "$repo@$($digests[$repo])" -or !$fixture.manifests.ContainsKey($import.source.sourceImage)) {
+            throw 'Expected NoForce import from the exact verified registry and digest.'
+        }
+        $fixture.calls.Add('ARM import NoForce')
+        if ($fixture.race) { $fixture.tags[$target] = @{ digest = 'sha256:' + ('f' * 64) } }
+        if ($fixture.tags.ContainsKey($target)) { return (New-HttpResponse 409 $canaries.arm) }
+        $fixture.tags[$target] = @{
+            digest = $digests[$repo]; changeableAttributes = @{ writeEnabled = $true; deleteEnabled = $true }
+        }
+        if ($fixture.asyncImport) {
+            $poll = "https://management.azure.com/subscriptions/$($options.SubscriptionId)/resourceGroups/rg-retailflow-staging/providers/Microsoft.ContainerRegistry/locations/westus3/operationResults/operationStatuses/registries-fixture?api-version=2025-11-01"
+            $fixture.poll = $poll
+            $fixture.asyncTarget = $target
+            if ($fixture.hostilePoll) { $poll = $poll.Replace('management.azure.com','wrong.invalid') }
+            return (New-HttpResponse 202 $null @{ Location = @($poll) })
+        }
+        return (New-HttpResponse 200 $null)
+    }
+    if ($Method -eq 'GET' -and $Uri.AbsoluteUri -ceq $fixture.poll -and $bearer -ceq $canaries.arm) {
+        $fixture.calls.Add('ARM import poll')
+        if ($fixture.deniedPoll) {
+            if ($fixture.asyncConflict) { $fixture.tags[$fixture.asyncTarget].digest = 'sha256:' + ('f' * 64) }
+            return (New-HttpResponse 403 $canaries.arm)
+        }
+        if ($fixture.failedImport) { return (New-HttpResponse 200 @{ status = 'Failed'; error = $canaries.arm }) }
+        return @{ StatusCode = 200; Content = '' }
+    }
+    if ($Uri.Host -ceq $registryHost -and
+        $Uri.PathAndQuery -cmatch '^/acr/v1/(retailflow-(?:api|worker|db-init))/(_tags|_manifests)/([^/]+)\?api-version=2021-07-01$') {
+        $repo = $Matches[1]
+        $isManifest = $Matches[2] -ceq '_manifests'
+        $ref = [uri]::UnescapeDataString($Matches[3])
+        if ($bearer -cne "$($canaries.metadata)/$repo") { throw 'Incorrect repository token scope.' }
+        $entry = if ($isManifest) { $fixture.manifests["$repo@$ref"] } else { $fixture.tags["${repo}:$ref"] }
+        if (!$entry) { return (New-HttpResponse 404 $null) }
+        if ($Method -eq 'PATCH') {
+            if ($ContentType -cne 'application/json' -or $Body -cne '{"writeEnabled":false,"deleteEnabled":false}') {
+                throw 'Expected both write and delete locks.'
+            }
+            if ($fixture.deniedLock -or ($isManifest -and $fixture.deniedManifestLock)) {
+                return (New-HttpResponse 403 $canaries.metadata)
+            }
+            if (!$fixture.unlocked) { $entry.changeableAttributes = @{ writeEnabled = $false; deleteEnabled = $false } }
+            return (New-HttpResponse 200 $null)
+        }
+        if ($Method -eq 'GET') {
+            $property = if ($isManifest) { 'manifest' } else { 'tag' }
+            $record = $entry.Clone()
+            if (!$isManifest) { $record.name = $ref }
+            return (New-HttpResponse 200 @{ registry = $registryHost; imageName = $repo; $property = $record })
+        }
+    }
+    throw 'Unexpected publication HTTP request.'
+}
+
 function Assert-Refused([string]$Expected) {
-    try { & $publisher @options | Out-Null; throw 'Publication unexpectedly succeeded.' }
-    catch { if ($_.Exception.Message -notlike "*$Expected*") { throw } }
+    try {
+        & $publisher @options *>&1 | ForEach-Object {
+            if ("$_" -match 'fixture-sensitive-') { throw 'Publication output contained a token.' }
+            if ($_ -is [string] -and $_ -match '"revision":') { throw 'Failed publication produced a receipt.' }
+        }
+        throw 'Publication unexpectedly succeeded.'
+    } catch {
+        if ($_.Exception.Message -match 'fixture-sensitive-') { throw 'Publication error contained a token.' }
+        if ($_.Exception.Message -notlike "*$Expected*") { throw }
+    }
+}
+
+function Get-TenantReceipt {
+    $output = @(& $publisher @options *>&1)
+    if (($output -join "`n") -match 'fixture-sensitive-') { throw 'Publication output contained a token.' }
+    if (Test-Path -LiteralPath $fixture.dockerConfig) { throw 'Docker login credentials were not cleaned up.' }
+    ($output | Where-Object { $_ -is [string] } | ConvertFrom-Json)
 }
 
 $publisher = Join-Path $PSScriptRoot '../../scripts/publish-images.ps1'
@@ -230,23 +341,40 @@ try {
     Assert-Refused 'requires the staging registry'
     $options.RegistryName = 'rfdemockmuhabte5aqa'
     $options.ResourceGroup = 'rg-retailflow-staging'
-    $registry = 'rfdemockmuhabte5aqa.azurecr.io'
+    $registryHost = 'rfdemockmuhabte5aqa.azurecr.io'
     $registryId = '/subscriptions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/resourceGroups/rg-retailflow-staging/providers/Microsoft.ContainerRegistry/registries/rfdemockmuhabte5aqa'
     $options.Remove('DatabaseInit')
     $options.ManualRegistryPublication = $true
     $fixture = New-Fixture
     Assert-Refused 'requires the approved staging ACR subscription ID'
     $options.SubscriptionId = [guid]'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+    Assert-Refused 'requires the approved staging ACR tenant ID'
+    $options.TenantId = $expectedTenant
+    $path = Join-Path $reportDirectory.FullName 'db-init.json'
+    $dbScan = @{
+        imageId = $imageIds['retailflow-db-init']; reference = 'retailflow-db-init:candidate'
+        blocked = $false; name = 'db-init'; kind = 'runtime'; highCritical = 0
+        secretMatches = 0; total = 1; scannedUtc = '2026-12-27T00:00:00Z'
+    }
+    $dbScan | ConvertTo-Json | Set-Content -LiteralPath $path
     foreach ($mode in 'ManualRegistryPublication','DatabaseInit') {
         $options.Remove('ManualRegistryPublication')
         $options.Remove('DatabaseInit')
         $options[$mode] = $true
-        foreach ($failure in 'deniedMetadata','noSubscription','failedRefresh') {
+        $failures = [ordered]@{
+            deniedMetadata = 'Read exact staging registry metadata failed (HTTP 403)'
+            wrongName = 'Expected the exact staging registry'
+            wrongRegistry = 'Expected the exact staging registry'
+            wrongServer = 'Expected the exact staging registry'
+            adminEnabled = 'admin authentication disabled'
+            wrongTenant = 'expected tenant'
+            deniedExchange = 'Exchange Entra token for ACR refresh token failed'
+        }
+        foreach ($failure in $failures.Keys) {
             $fixture = New-Fixture
             $fixture[$failure] = $true
-            $message = if ($failure -eq 'deniedMetadata') { 'Microsoft.ContainerRegistry/registries/read' } else { 'Hold publication' }
-            Assert-Refused $message
-            if ($fixture.calls.Count -or $fixture.subscriptionSet) { throw 'Failed preflight attempted publication.' }
+            Assert-Refused $failures[$failure]
+            if ($fixture.calls.Count) { throw 'Failed preflight attempted publication.' }
         }
     }
     $options.Remove('DatabaseInit')
@@ -256,18 +384,14 @@ try {
     Assert-Refused 'admin authentication disabled'
     if ($fixture.calls.Count) { throw 'An enabled admin account allowed manual backend publication.' }
     $fixture = New-Fixture
-    $receipt = & $publisher @options | ConvertFrom-Json
-    if (($receipt.images.repository -join ',') -cne 'retailflow-api,retailflow-worker' -or $fixture.calls[0] -cne 'acr login') {
+    $receipt = Get-TenantReceipt
+    if (($receipt.images.repository -join ',') -cne 'retailflow-api,retailflow-worker' -or
+        $fixture.calls[0] -cne 'docker login stdin' -or @($receipt.images | Where-Object { $_.locksVerified -ne $true }).Count) {
         throw 'Manual backend publication changed the approved repository set or authentication path.'
     }
     $options.Remove('ManualRegistryPublication')
     $options.DatabaseInit = $true
-    $path = Join-Path $reportDirectory.FullName 'db-init.json'
-    $dbScan = @{
-        imageId = $imageIds['retailflow-db-init']; reference = 'retailflow-db-init:candidate'
-        blocked = $false; name = 'db-init'; kind = 'runtime'; highCritical = 0
-        secretMatches = 0; total = 1; scannedUtc = '2026-12-27T00:00:00Z'
-    }
+    Remove-Item -LiteralPath $path
     foreach ($failure in 'missing','blocked','image-id','root','admin') {
         $fixture = New-Fixture
         $report = $dbScan.Clone()
@@ -289,12 +413,14 @@ try {
     }
     $dbScan | ConvertTo-Json | Set-Content -LiteralPath $path
     $fixture = New-Fixture
-    $receipt = & $publisher @options | ConvertFrom-Json
+    $fixture.asyncImport = $true
+    $receipt = Get-TenantReceipt
     $dbImage = $receipt.images[0]
     if ($receipt.revision -cne $revision -or $receipt.images.Count -ne 1 -or
-        $dbImage.reference -cne "$registry/retailflow-db-init@$($digests['retailflow-db-init'])" -or
+        $dbImage.reference -cne "$registryHost/retailflow-db-init@$($digests['retailflow-db-init'])" -or
         ($dbImage.tags -join ',') -cne $revision -or $dbImage.scanEvidence.imageId -cne $dbScan.imageId -or
-        $dbImage.scanEvidence.total -ne 1 -or $fixture.calls[0] -cne 'acr login' -or
+        $dbImage.scanEvidence.total -ne 1 -or !$dbImage.locksVerified -or $fixture.calls[0] -cne 'docker login stdin' -or
+        'ARM import poll' -cnotin $fixture.calls -or $dbImage.promotionVerification.$revision -cne 'arm-confirmed' -or
         $fixture.tags["retailflow-db-init:$revision"].changeableAttributes.deleteEnabled -ne $false -or
         $fixture.manifests["retailflow-db-init@$($dbImage.digest)"].changeableAttributes.writeEnabled -ne $false) {
         throw 'Initializer publication receipt, authentication, or locks differed from the approved contract.'
@@ -307,6 +433,32 @@ try {
     Assert-Refused 'NoForce'
     if ($fixture.tags["retailflow-db-init:$revision"].digest -ne ('sha256:' + ('f' * 64))) {
         throw 'A concurrent initializer tag claim was overwritten.'
+    }
+    $fixture = New-Fixture
+    $fixture.asyncImport = $true
+    $fixture.deniedPoll = $true
+    $receipt = Get-TenantReceipt
+    if ($receipt.images[0].promotionVerification.$revision -cne 'registry-observed' -or !$receipt.images[0].locksVerified) {
+        throw 'ACR observation was not distinguished from ARM-confirmed promotion in the receipt.'
+    }
+    $failures = [ordered]@{
+        deniedLogin = 'Docker login with the ACR refresh token failed'
+        digestMismatch = 'digest and registry digest differ'
+        deniedLock = 'ACR metadata lock failed (HTTP 403)'
+        deniedManifestLock = 'ACR metadata lock failed (HTTP 403)'
+        unlocked = 'write/delete lock verification failed'
+        asyncConflict = 'ACR NoForce destination was claimed by a different digest'
+        hostilePoll = 'unexpected import operation URL'
+        failedImport = 'ACR import did not succeed'
+    }
+    foreach ($failure in $failures.Keys) {
+        $fixture = New-Fixture
+        $fixture[$failure] = $true
+        $fixture.asyncImport = $failure -in 'asyncConflict','hostilePoll','failedImport'
+        $fixture.deniedPoll = $failure -eq 'asyncConflict'
+        Assert-Refused $failures[$failure]
+        if (Test-Path -LiteralPath $fixture.dockerConfig) { throw 'A failed publication left Docker credentials behind.' }
+        if ($failure -eq 'digestMismatch' -and 'ARM import NoForce' -cin $fixture.calls) { throw 'A mismatched digest was promoted.' }
     }
     'Registry checks passed for default and staging releases, concurrent claims, scan identity and staged digest mismatches.'
     'Initializer checks passed for staging-only scope, sanitized receipt, credential-free login, scan failures and no-overwrite promotion.'

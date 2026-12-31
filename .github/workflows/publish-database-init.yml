@@ -75,6 +75,7 @@ jobs:
     env:
       AZURE_CORE_OUTPUT: none
       RETAILFLOW_ACR_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      RETAILFLOW_ACR_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       RETAILFLOW_REGISTRY_APPROVAL_MODE: ${{ vars.RETAILFLOW_REGISTRY_APPROVAL_MODE }}
       MANIFEST_DIGEST: ${{ needs.build.outputs.manifest_digest }}
     steps:
@@ -113,7 +114,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $receipt = ./scripts/publish-images.ps1 -DatabaseInit -RegistryName rfdemockmuhabte5aqa `
-            -ResourceGroup rg-retailflow-staging -SubscriptionId $env:RETAILFLOW_ACR_SUBSCRIPTION_ID `
+            -ResourceGroup rg-retailflow-staging -SubscriptionId $env:RETAILFLOW_ACR_SUBSCRIPTION_ID -TenantId $env:RETAILFLOW_ACR_TENANT_ID `
             -ScanReportDirectory "$env:RUNNER_TEMP/registry-build"
           $publication = $receipt | ConvertFrom-Json
           $mode = if ($env:RETAILFLOW_REGISTRY_APPROVAL_MODE -ceq 'solo-maintainer') { 'solo-maintainer' } else { 'independent-review' }
