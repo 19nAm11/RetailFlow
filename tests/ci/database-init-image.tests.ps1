@@ -35,9 +35,15 @@ test -z "$kadmind_files"
 docker run @run --entrypoint /bin/sh $Image -ec ($probe.Replace("`r`n", "`n"))
 
 # Start without a credential on an isolated network. It must stop before invoking psql.
-$PSNativeCommandUseErrorActionPreference = $false
-$output = docker run @run $Image 2>&1 | Out-String
-if ($LASTEXITCODE -ne 2 -or $output.Trim() -cne 'Missing database initialization credential.') {
-    throw 'The initializer did not reject startup without a database credential.'
+$previousExitCode = $LASTEXITCODE
+$output = & {
+    $PSNativeCommandUseErrorActionPreference = $false
+    docker run @run $Image 2>&1 | Out-String
 }
+$startupExitCode = $LASTEXITCODE
+if ($startupExitCode -ne 2 -or $output.Trim() -cne 'Missing database initialization credential.') {
+    throw "Expected the missing-credential rejection with exit code 2. Docker returned exit code $startupExitCode."
+}
+# The Actions pwsh wrapper forwards LASTEXITCODE. Restore it only after validating the expected failure.
+$global:LASTEXITCODE = $previousExitCode
 'Verified PostgreSQL client and TLS dependencies, fixed Kerberos libraries, absent kadmind, and guarded startup.'
