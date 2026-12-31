@@ -5,6 +5,9 @@ $revision = 'a' * 40
 $registryHost = 'rfregistry.azurecr.io'
 $registryId = '/subscriptions/example/resourceGroups/registry-test/providers/Microsoft.ContainerRegistry/registries/rfregistry'
 $expectedTenant = [guid]'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+$publisherClient = [guid]'207c1e28-5214-4a10-850d-9cd97bf0f855'
+$publisherPrincipal = [guid]'cccccccc-cccc-cccc-cccc-cccccccccccc'
+$armCorrelation = [guid]'dddddddd-dddd-dddd-dddd-dddddddddddd'
 $canaries = @{ arm = 'fixture-sensitive-arm'; entra = 'fixture-sensitive-entra'; refresh = 'fixture-sensitive-refresh'; metadata = 'fixture-sensitive-metadata' }
 $imageIds = @{
     'retailflow-api' = 'sha256:' + ('b' * 64)
@@ -23,7 +26,14 @@ $digests = @{
 $reportDirectory = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "registry-test-$([Guid]::NewGuid())")
 
 function New-Fixture {
-    @{ tags = @{}; manifests = @{}; calls = [Collections.Generic.List[string]]::new(); race = $false; dirty = $false; digestMismatch = $false }
+    @{ tags = @{}; manifests = @{}; calls = [Collections.Generic.List[string]]::new()
+        tokenRequests = [Collections.Generic.List[string]]::new(); race = $false; dirty = $false; digestMismatch = $false }
+}
+
+function New-FixtureToken([hashtable]$Claims) {
+    $json = $Claims | ConvertTo-Json -Compress
+    $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)).TrimEnd('=').Replace('+','-').Replace('/','_')
+    "fixture.$payload.signature"
 }
 
 function git {
@@ -85,8 +95,21 @@ function az {
             throw 'Tenant-only publication may use Azure CLI only to acquire tenant tokens.'
         }
         if ($resource -eq 'https://containerregistry.azure.net' -and !$fixture.metadataRead) { throw 'Registry must be verified first.' }
+        $fixture.tokenRequests.Add($resource)
+        $arm = $resource -ceq 'https://management.azure.com/'
+        $claims = @{
+            aud = $resource
+            tid = if ($fixture.wrongTokenTenant) { [guid]::Empty } else { $expectedTenant }
+            oid = if (!$arm -and $fixture.differentPrincipal) { 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee' } else { $publisherPrincipal }
+            jti = if ($arm) { $canaries.arm } else { $canaries.entra }
+        }
+        $clientClaim = if ($arm) { 'appid' } else { 'azp' }
+        $claims[$clientClaim] = if ($fixture.wrongClient) { '633232e5-b1c8-4523-8462-e096d036a099' } else { $publisherClient }
+        if ($arm -and $fixture.acrAudienceForArm) { $claims.aud = 'https://containerregistry.azure.net' }
+        if (!$arm -and $fixture.armAudienceForAcr) { $claims.aud = 'https://management.azure.com/' }
         $returnedTenant = if ($fixture.wrongTenant) { [guid]::Empty } else { $expectedTenant }
-        $tokenValue = if ($resource -eq 'https://management.azure.com/') { $canaries.arm } else { $canaries.entra }
+        $tokenValue = New-FixtureToken $claims
+        if ($arm) { $fixture.armToken = $tokenValue } else { $fixture.entraToken = $tokenValue }
         @{ token = $tokenValue; tenant = $returnedTenant } | ConvertTo-Json -Compress
         return
     }
@@ -142,8 +165,16 @@ function Invoke-WebRequest {
     }
     $bearer = if ($Token -and $Authentication -ceq 'Bearer') { ConvertFrom-SecureString $Token -AsPlainText }
     $armRegistry = "https://management.azure.com$registryId"
-    if ($Method -eq 'GET' -and $Uri.AbsoluteUri -ceq "${armRegistry}?api-version=2025-11-01" -and $bearer -ceq $canaries.arm) {
-        if ($fixture.deniedMetadata) { return (New-HttpResponse 403 $canaries.arm) }
+    if ($Method -eq 'GET' -and $Uri.AbsoluteUri -ceq "${armRegistry}?api-version=2025-11-01" -and $bearer -ceq $fixture.armToken) {
+        $fixture.armGet = $true
+        if ($fixture.deniedMetadata -or $fixture.unknownArmError) {
+            $code = if ($fixture.unknownArmError) { $canaries.arm } else { 'AuthorizationFailed' }
+            return (New-HttpResponse 403 @{ error = @{ code = $code; message = "Denied Bearer $bearer $($canaries.refresh)" } } @{
+                'x-ms-correlation-request-id' = @($armCorrelation.ToString())
+                'x-ms-request-id' = @($canaries.metadata)
+                Authorization = "Bearer $bearer"
+            })
+        }
         $fixture.metadataRead = $true
         return (New-HttpResponse 200 @{
             id = if ($fixture.wrongRegistry) { "$registryId-other" } else { $registryId }
@@ -157,7 +188,8 @@ function Invoke-WebRequest {
     }
     if ($Method -eq 'POST' -and $Uri.Host -ceq $registryHost -and $ContentType -ceq 'application/x-www-form-urlencoded' -and !$Token) {
         if ($Uri.PathAndQuery -ceq '/oauth2/exchange' -and $Body.Count -eq 4 -and $Body.grant_type -ceq 'access_token' -and
-            $Body.service -ceq $registryHost -and $Body.tenant -ceq $expectedTenant.ToString() -and $Body.access_token -ceq $canaries.entra) {
+            $Body.service -ceq $registryHost -and $Body.tenant -ceq $expectedTenant.ToString() -and $Body.access_token -ceq $fixture.entraToken) {
+            $fixture.exchange = $true
             if ($fixture.deniedExchange) { return (New-HttpResponse 401 $canaries.entra) }
             return (New-HttpResponse 200 @{ refresh_token = $canaries.refresh })
         }
@@ -169,7 +201,7 @@ function Invoke-WebRequest {
         }
     }
     if ($Method -eq 'POST' -and $Uri.AbsoluteUri -ceq "$armRegistry/importImage?api-version=2025-11-01" -and
-        $ContentType -ceq 'application/json' -and $bearer -ceq $canaries.arm) {
+        $ContentType -ceq 'application/json' -and $bearer -ceq $fixture.armToken) {
         $import = $Body | ConvertFrom-Json
         $target = $import.targetTags[0]
         $repo = ($target -split ':')[0]
@@ -192,7 +224,7 @@ function Invoke-WebRequest {
         }
         return (New-HttpResponse 200 $null)
     }
-    if ($Method -eq 'GET' -and $Uri.AbsoluteUri -ceq $fixture.poll -and $bearer -ceq $canaries.arm) {
+    if ($Method -eq 'GET' -and $Uri.AbsoluteUri -ceq $fixture.poll -and $bearer -ceq $fixture.armToken) {
         $fixture.calls.Add('ARM import poll')
         if ($fixture.deniedPoll) {
             if ($fixture.asyncConflict) { $fixture.tags[$fixture.asyncTarget].digest = 'sha256:' + ('f' * 64) }
@@ -229,22 +261,34 @@ function Invoke-WebRequest {
     throw 'Unexpected publication HTTP request.'
 }
 
-function Assert-Refused([string]$Expected) {
+function Assert-NoCredential([string]$Output) {
+    if ($Output -match 'fixture-sensitive-') { throw 'Publication output contained a credential.' }
+    foreach ($token in $fixture.armToken, $fixture.entraToken) {
+        if ($token -and $Output.Contains($token)) { throw 'Publication output contained an Entra token.' }
+    }
+}
+
+function Assert-Refused([string]$Expected, [string[]]$RequiredDiagnostics = @()) {
     try {
         & $publisher @options *>&1 | ForEach-Object {
-            if ("$_" -match 'fixture-sensitive-') { throw 'Publication output contained a token.' }
+            Assert-NoCredential "$_"
             if ($_ -is [string] -and $_ -match '"revision":') { throw 'Failed publication produced a receipt.' }
         }
         throw 'Publication unexpectedly succeeded.'
     } catch {
-        if ($_.Exception.Message -match 'fixture-sensitive-') { throw 'Publication error contained a token.' }
+        Assert-NoCredential $_.Exception.Message
         if ($_.Exception.Message -notlike "*$Expected*") { throw }
+        foreach ($part in $RequiredDiagnostics) {
+            if (!$_.Exception.Message.Contains($part)) { throw "Missing expected ARM diagnostic: $part" }
+        }
     }
 }
 
 function Get-TenantReceipt {
     $output = @(& $publisher @options *>&1)
-    if (($output -join "`n") -match 'fixture-sensitive-') { throw 'Publication output contained a token.' }
+    Assert-NoCredential ($output -join "`n")
+    if (($fixture.tokenRequests -join ',') -cne 'https://management.azure.com/,https://containerregistry.azure.net' -or
+        !$fixture.exchange -or $fixture.armToken -ceq $fixture.entraToken) { throw 'Expected separate ARM and ACR tokens and exchanges.' }
     if (Test-Path -LiteralPath $fixture.dockerConfig) { throw 'Docker login credentials were not cleaned up.' }
     ($output | Where-Object { $_ -is [string] } | ConvertFrom-Json)
 }
@@ -363,17 +407,35 @@ try {
         $options[$mode] = $true
         $failures = [ordered]@{
             deniedMetadata = 'Read exact staging registry metadata failed (HTTP 403)'
+            unknownArmError = 'ARM error code: unrecognized'
             wrongName = 'Expected the exact staging registry'
             wrongRegistry = 'Expected the exact staging registry'
             wrongServer = 'Expected the exact staging registry'
             adminEnabled = 'admin authentication disabled'
             wrongTenant = 'expected tenant'
+            wrongTokenTenant = 'expected tenant'
+            wrongClient = 'does not match the staging publisher'
+            acrAudienceForArm = 'Unexpected token audience. Expected https://management.azure.com/'
+            armAudienceForAcr = 'Unexpected token audience. Expected https://containerregistry.azure.net'
+            differentPrincipal = 'ARM and ACR tokens identify different service principals'
             deniedExchange = 'Exchange Entra token for ACR refresh token failed'
         }
         foreach ($failure in $failures.Keys) {
             $fixture = New-Fixture
             $fixture[$failure] = $true
-            Assert-Refused $failures[$failure]
+            if ($failure -eq 'deniedMetadata') {
+                Assert-Refused $failures[$failure] -RequiredDiagnostics @(
+                    'ARM error code: AuthorizationFailed', "Token tenant: $expectedTenant", "Token client: $publisherClient",
+                    "Token principal: $publisherPrincipal", "Scope: $registryId", "x-ms-correlation-request-id: $armCorrelation"
+                )
+                if ($fixture.tokenRequests.Count -ne 1 -or !$fixture.armGet) { throw 'An ARM denial allowed acquisition of an ACR token.' }
+            } else {
+                Assert-Refused $failures[$failure]
+            }
+            if ($failure -in 'wrongTenant','wrongTokenTenant','wrongClient','acrAudienceForArm' -and $fixture.armGet) {
+                throw 'An unapproved ARM token was sent.'
+            }
+            if ($failure -ne 'deniedExchange' -and $fixture.exchange) { throw 'An invalid preflight reached the token exchange.' }
             if ($fixture.calls.Count) { throw 'Failed preflight attempted publication.' }
         }
     }
