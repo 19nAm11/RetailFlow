@@ -85,6 +85,7 @@ $image = "$registry.azurecr.io/retailflow-db-init:$tag"
 docker build --platform linux/amd64 --provenance=mode=min `
     --label "org.opencontainers.image.revision=$tag" --iidfile "$context/image.id" --tag $image $context
 Get-Content "$context/image.id"
+./tests/ci/database-init-image.tests.ps1 -Image $image
 $scan = trivy image --image-src docker --scanners vuln,secret --format json $image | Out-String | ConvertFrom-Json
 $inventory = @($scan.Results | Where-Object Class -eq 'os-pkgs')
 $high = @($scan.Results.Vulnerabilities | Where-Object Severity -in 'HIGH','CRITICAL').Count
@@ -93,9 +94,15 @@ if (!$inventory.Count -or $high -or $secretMatches) { throw 'The initialization 
 "High/Critical=$high Secret matches=$secretMatches"
 ```
 
+The pinned PostgreSQL client links `libpq` against MIT Kerberos through GSSAPI, so the image retains `krb5-libs` and pins the CVE-2026-155441 fix at Alpine `1.22.5-r0`. The old published digest included `1.22.4-r0` but contained no `kadmind` executable. The vulnerability affects the Kerberos administration daemon. The initializer invokes `psql` with PostgreSQL TLS `verify-full`, system CA trust and GSS encryption disabled. The offline image test checks the patched package, client libraries and CA bundle, and confirms startup without credentials stops before database access. [CVE record](https://www.cve.org/CVERecord?id=CVE-2026-155441) · [Alpine package](https://pkgs.alpinelinux.org/package/v3.25/main/x86_64/krb5-libs)
+
+The version check fails even if a vulnerability database rates the advisory `UNKNOWN`. In the local December 31, 2026 verification, Trivy 0.77.0 reported the advisory as `UNKNOWN` on the published digest and reported zero vulnerabilities and zero secret matches on the rebuilt image.
+
 ### Publish through GitHub Actions after approval
 
 Use [Publish staging database initializer to ACR](../.github/workflows/publish-database-init.yml). It shares the `retailflow-acr-publication` concurrency group with the API and Worker publishers. The job rescans the checked-out commit and rebuilds and scans the image. Keep the local image as rehearsal evidence. The workflow publishes only `retailflow-db-init` to `rfdemockmuhabte5aqa.azurecr.io` under the run's full commit SHA. It verifies the pushed digest, promotes with ACR's no-overwrite import, and verifies write and delete locks on the release tag and manifest. The receipt distinguishes the audited local image ID from the registry digest. [Registry policy](container-registry.md) · [ACR import](https://learn.microsoft.com/en-us/cli/azure/acr#az-acr-import)
+
+Publish the patched initializer from its new reviewed commit on `main`. Use the new registry digest from that run's receipt for any separately approved deployment. Retain the previous digest and its locks.
 
 1. Verify the reported existing `rf-github-registry-publication` identity in West US 2 using the operator's Azure read access. Confirm client ID `207c1e28-5214-4a10-850d-9cd97bf0f855`, the immutable RetailFlow subject for the `registry-publication` environment, and only the staging ACR-scoped `AcrPush` and `Container Registry Data Importer and Data Reader` assignments. Configure the environment variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` from the reviewed identity metadata. No new identity or role grants are needed.
 

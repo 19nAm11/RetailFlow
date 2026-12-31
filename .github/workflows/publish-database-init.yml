@@ -38,6 +38,9 @@ jobs:
           ./scripts/prepare-database-init.ps1 -OutputDirectory $context
           docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$env:GITHUB_SHA" `
             --tag retailflow-db-init:candidate $context
+      - name: Verify initializer dependencies and guarded startup
+        shell: pwsh
+        run: ./tests/ci/database-init-image.tests.ps1
       - name: Install checksum-verified Trivy
         run: bash scripts/install-trivy.sh
       - name: Audit the initializer image
