@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string]$ResourceGroup,
     [Parameter(Mandatory)][string]$ScanReportDirectory,
     [guid]$SubscriptionId,
+    [guid]$TenantId,
     [AllowEmptyString()][ValidateLength(0,80)]
     [ValidatePattern('^$|^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$')]
     [string]$ReleaseTag = '',
@@ -26,6 +27,10 @@ if ($requiresStagingRegistry -and ($StagingRelease -or
 if ($requiresStagingRegistry -and (!$SubscriptionId -or $SubscriptionId -eq [guid]::Empty)) {
     throw 'Manual publication requires the approved staging ACR subscription ID.'
 }
+if ($requiresStagingRegistry -and (!$TenantId -or $TenantId -eq [guid]::Empty)) {
+    throw 'Manual publication requires the approved staging ACR tenant ID.'
+}
+. "$PSScriptRoot/acr-tenant-publication.ps1"
 $reports = (Resolve-Path -LiteralPath $ScanReportDirectory).Path
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -41,6 +46,10 @@ function Set-RegistryLock([string]$ImageRef) {
     $attributes
 }
 
+$registry = $null
+$metadataTokens = @{}
+$dockerDirectory = $null
+$oldDockerConfig = $env:DOCKER_CONFIG
 Push-Location $root
 try {
     if (git status --porcelain --untracked-files=all) { throw 'Publication requires a clean checkout.' }
@@ -49,40 +58,12 @@ try {
     $tags = @($revision)
     if ($ReleaseTag) { $tags += $ReleaseTag }
 
-    if ($requiresStagingRegistry) {
-        # An explicit ARM URL can be read with the tenant-only session, independent of CLI subscription discovery.
-        $registryId = "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroup/providers/Microsoft.ContainerRegistry/registries/$RegistryName"
-        try {
-            $registry = az rest --method get --uri "https://management.azure.com${registryId}?api-version=2025-11-01" `
-                --query '{id:id,loginServer:properties.loginServer,adminUserEnabled:properties.adminUserEnabled}' `
-                --only-show-errors --output json | ConvertFrom-Json
-        } catch {
-            throw "Could not read the staging ACR metadata at $registryId. Verify Microsoft.ContainerRegistry/registries/read at that resource scope before proceeding."
-        }
-    } else {
+    if (!$requiresStagingRegistry) {
         $registry = az acr show --name $RegistryName --resource-group $ResourceGroup `
             --query '{id:id,loginServer:loginServer,adminUserEnabled:adminUserEnabled}' --only-show-errors --output json | ConvertFrom-Json
+        if (!$registry.id -or $registry.loginServer -cnotmatch '^[a-z0-9.-]+$') { throw 'Could not resolve the target registry.' }
+        $repositories = @(az acr repository list --name $RegistryName --only-show-errors --output json | ConvertFrom-Json)
     }
-    if (!$registry.id -or $registry.loginServer -cnotmatch '^[a-z0-9.-]+$') { throw 'Could not resolve the target registry.' }
-    if ($requiresStagingRegistry -and ($registry.loginServer -cne 'rfdemockmuhabte5aqa.azurecr.io' -or
-        $registry.id -ne $registryId -or
-        $registry.adminUserEnabled -isnot [bool] -or $registry.adminUserEnabled)) {
-        throw 'Manual publication requires the approved staging ACR with admin authentication disabled.'
-    }
-    if ($requiresStagingRegistry) {
-        # Existing ACR CLI commands need a real subscription context, especially ARM-side import.
-        try {
-            $available = @(az account list --refresh --query "[?id=='$SubscriptionId' && state=='Enabled'].id" `
-                --only-show-errors --output tsv)
-        } catch {
-            throw 'Tenant login and staging ACR metadata access succeeded, but Azure CLI could not refresh its subscription context. Hold publication and review CLI subscription discovery.'
-        }
-        if ($available.Count -ne 1 -or $available[0] -ne $SubscriptionId.ToString()) {
-            throw 'Tenant login and staging ACR metadata access succeeded, but Azure CLI did not discover the expected enabled subscription. Hold publication and review CLI subscription discovery.'
-        }
-        az account set --subscription $SubscriptionId --only-show-errors --output none
-    }
-    $repositories = @(az acr repository list --name $RegistryName --only-show-errors --output json | ConvertFrom-Json)
     $components = @('api','worker')
     if ($StagingRelease) { $components += 'migration','staging-smoke' }
     if ($DatabaseInit) { $components = @('db-init') }
@@ -98,7 +79,7 @@ try {
             $scan.highCritical -ne 0 -or $scan.secretMatches -ne 0) {
             throw "$image is not an audited Linux amd64 image for Git commit $revision."
         }
-        if ($repository -in $repositories) {
+        if (!$requiresStagingRegistry -and $repository -in $repositories) {
             $existing = @(az acr repository show-tags --name $RegistryName --repository $repository `
                 --only-show-errors --output json | ConvertFrom-Json)
             foreach ($tag in $tags) {
@@ -121,8 +102,21 @@ try {
     }
 
     if ($requiresStagingRegistry) {
-        # Use the existing Azure CLI OIDC session. Never request an exposed token or an admin credential.
-        az acr login --name $RegistryName --resource-group $ResourceGroup --only-show-errors --output none
+        $registry = New-TenantRegistry $SubscriptionId $TenantId $ResourceGroup $RegistryName
+        foreach ($candidate in $candidates) {
+            $repository = $candidate.repository
+            $metadataTokens[$repository] = Get-AcrMetadataToken $registry $repository
+            foreach ($tag in $tags) {
+                if (Read-AcrMetadata $registry $repository $tag $metadataTokens[$repository] -AllowMissing) {
+                    throw "Publication refused because ${repository}:$tag already exists."
+                }
+            }
+        }
+        $dockerDirectory = [IO.Directory]::CreateTempSubdirectory('retailflow-acr-')
+        # A populated auths map prevents Docker from auto-selecting a shared credential helper.
+        Set-Content -LiteralPath (Join-Path $dockerDirectory.FullName 'config.json') -Value '{"auths":{"unused.invalid":{}}}'
+        $env:DOCKER_CONFIG = $dockerDirectory.FullName
+        Connect-TenantRegistryDocker $registry
     }
 
     # Upload audited image IDs under unique staging tags before reserving any release names.
@@ -131,11 +125,20 @@ try {
         $repository = $candidate.repository
         $staged = "$($registry.loginServer)/${repository}:$stagingTag"
         docker tag $candidate.imageId $staged
-        $pushOutput = docker push $staged
-        $pushOutput | Out-Host
+        if ($requiresStagingRegistry) {
+            try { $pushOutput = docker push $staged 2>$null }
+            catch { throw "Docker could not upload the staging tag for $repository." }
+        } else {
+            $pushOutput = docker push $staged
+            $pushOutput | Out-Host
+        }
         $pushedDigests = [regex]::Matches(($pushOutput -join "`n"), '(?m)\bdigest: (sha256:[0-9a-f]{64})\s+size:')
-        $published = az acr repository show --name $RegistryName --image "${repository}:$stagingTag" `
-            --only-show-errors --output json | ConvertFrom-Json
+        $published = if ($requiresStagingRegistry) {
+            Read-AcrMetadata $registry $repository $stagingTag $metadataTokens[$repository]
+        } else {
+            az acr repository show --name $RegistryName --image "${repository}:$stagingTag" `
+                --only-show-errors --output json | ConvertFrom-Json
+        }
         if ($pushedDigests.Count -ne 1 -or $published.digest -cne $pushedDigests[0].Groups[1].Value) {
             throw "The pushed digest and registry digest differ for $repository."
         }
@@ -146,22 +149,36 @@ try {
     $images = foreach ($candidate in $candidates) {
         $repository = $candidate.repository
         $digest = $candidate.digest
+        $promotionVerification = [ordered]@{}
         foreach ($tag in $tags) {
             $tagRef = "${repository}:$tag"
-            # ACR import's default NoForce mode refuses an existing destination tag.
-            az acr import --name $RegistryName --resource-group $ResourceGroup --registry $registry.id `
-                --source "$repository@$digest" --image $tagRef --only-show-errors --output none
-            $tagMetadata = Set-RegistryLock -ImageRef $tagRef
-            if ($tagMetadata.digest -cne $digest) { throw "Digest verification failed for $tagRef." }
+            if ($requiresStagingRegistry) {
+                $promotionVerification[$tag] = Import-AcrImageNoForce $registry $repository $digest $tag $metadataTokens[$repository]
+                Set-AcrMetadataLock $registry $repository $tag $digest $metadataTokens[$repository]
+            } else {
+                # ACR import's default NoForce mode refuses an existing destination tag.
+                az acr import --name $RegistryName --resource-group $ResourceGroup --registry $registry.id `
+                    --source "$repository@$digest" --image $tagRef --only-show-errors --output none
+                $tagMetadata = Set-RegistryLock -ImageRef $tagRef
+                if ($tagMetadata.digest -cne $digest) { throw "Digest verification failed for $tagRef." }
+            }
         }
-        $manifest = Set-RegistryLock -ImageRef "$repository@$digest"
-        if ($manifest.digest -cne $digest) { throw "Digest lock verification failed for $repository." }
+        if ($requiresStagingRegistry) {
+            Set-AcrMetadataLock $registry $repository $digest $digest $metadataTokens[$repository] -Manifest
+        } else {
+            $manifest = Set-RegistryLock -ImageRef "$repository@$digest"
+            if ($manifest.digest -cne $digest) { throw "Digest lock verification failed for $repository." }
+        }
         $publishedImage = [ordered]@{
             repository = $repository
             tags = $tags
             digest = $digest
             reference = "$($registry.loginServer)/$repository@$digest"
             stagingTag = $stagingTag
+        }
+        if ($requiresStagingRegistry) {
+            $publishedImage.promotionVerification = $promotionVerification
+            $publishedImage.locksVerified = $true
         }
         if ($DatabaseInit) { $publishedImage.scanEvidence = $candidate.scanEvidence }
         $publishedImage
@@ -170,4 +187,14 @@ try {
     [ordered]@{ revision = $revision; registry = $registry.loginServer; images = @($images) } | ConvertTo-Json -Depth 5
 } finally {
     Pop-Location
+    foreach ($token in $metadataTokens.Values) { $token.Dispose() }
+    if ($requiresStagingRegistry -and $registry) {
+        $registry.armToken.Dispose()
+        $registry.refreshToken.Dispose()
+    }
+    if ($dockerDirectory) {
+        $env:DOCKER_CONFIG = $oldDockerConfig
+        [IO.File]::Delete((Join-Path $dockerDirectory.FullName 'config.json'))
+        $dockerDirectory.Delete()
+    }
 }

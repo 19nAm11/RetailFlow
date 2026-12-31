@@ -151,7 +151,8 @@ function Assert-ManualRegistryPublication([string]$Name, [string]$Text, [hashtab
         $Jobs.publish -cnotmatch '(?m)^      MANIFEST_DIGEST: \$\{\{ needs\.build\.outputs\.manifest_digest \}\}$' -or
         $Jobs.publish -match '(?m)^\s*subscription-id:' -or
         $Jobs.publish -cnotmatch '(?m)^      RETAILFLOW_ACR_SUBSCRIPTION_ID: \$\{\{ vars\.AZURE_SUBSCRIPTION_ID \}\}$' -or
-        $Jobs.publish -cnotmatch '(?m)^            -ResourceGroup rg-retailflow-staging -SubscriptionId \$env:RETAILFLOW_ACR_SUBSCRIPTION_ID `\n            -ScanReportDirectory "\$env:RUNNER_TEMP/registry-build"(?: -ReleaseTag \$env:RELEASE_TAG)?$' -or
+        $Jobs.publish -cnotmatch '(?m)^      RETAILFLOW_ACR_TENANT_ID: \$\{\{ vars\.AZURE_TENANT_ID \}\}$' -or
+        $Jobs.publish -cnotmatch '(?m)^            -ResourceGroup rg-retailflow-staging -SubscriptionId \$env:RETAILFLOW_ACR_SUBSCRIPTION_ID -TenantId \$env:RETAILFLOW_ACR_TENANT_ID `\n            -ScanReportDirectory "\$env:RUNNER_TEMP/registry-build"(?: -ReleaseTag \$env:RELEASE_TAG)?$' -or
         [regex]::Matches($Text, '(?m)^\s*(?:- )?uses:').Count -ne 6 -or
         [regex]::Matches($Text, '(?m)^          ref: \$\{\{ github\.sha \}\}\s*$').Count -ne 2 -or
         [regex]::Matches($Jobs.publish, '(?m)^        run:').Count -ne 3) {
@@ -287,6 +288,7 @@ foreach ($name in 'publish-images.yml','publish-database-init.yml') {
         $manualPublisher.Replace('vars.AZURE_CLIENT_ID', 'vars.OTHER_CLIENT_ID')
         $manualPublisher.Replace('vars.AZURE_TENANT_ID', 'vars.OTHER_TENANT_ID')
         $manualPublisher.Replace('RETAILFLOW_ACR_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}', 'RETAILFLOW_ACR_SUBSCRIPTION_ID: unreviewed')
+        $manualPublisher.Replace('RETAILFLOW_ACR_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}', 'RETAILFLOW_ACR_TENANT_ID: unreviewed')
         $manualPublisher.Replace('workflow_dispatch:', "workflow_dispatch:`n  push:")
         $manualPublisher.Replace('refs/heads/main', 'refs/heads/unreviewed')
     )
